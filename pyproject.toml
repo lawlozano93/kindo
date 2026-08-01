@@ -1,0 +1,15 @@
+[project]
+name = "kindle-todo"
+version = "0.1.0"
+description = "Discord-driven todo board for a jailbroken Kindle"
+requires-python = ">=3.12"
+dependencies = [
+    "discord.py>=2.4",
+    "aiohttp>=3.9",
+    "certifi>=2024.0",
+    "pillow>=10.4",
+    "python-dotenv>=1.0",
+]
+
+[tool.ruff]
+line-length = 100

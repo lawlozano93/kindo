@@ -1,0 +1,167 @@
+"""HTTP surface for the Kindle.
+
+Serves both a rendered PNG and raw JSON so the client architecture stays open —
+a shell script with fbink today, a KOReader plugin later, same server.
+"""
+
+from __future__ import annotations
+
+import errno
+import json
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
+
+from aiohttp import web
+
+from . import config
+from .db import Store
+from .render import content_hash, render
+
+log = logging.getLogger("todo.web")
+
+LAST_POLL = "last_kindle_poll"
+LAST_CHANGE = "last_change"
+
+
+class Board:
+    """Holds the rendered board, re-rendering only when content actually changes."""
+
+    def __init__(self, store: Store):
+        self.store = store
+        self.png: bytes = b""
+        self.hash: str = ""
+        self.refresh()
+
+    def refresh(self, force: bool = False) -> bool:
+        tasks = self.store.board()
+        new_hash = content_hash(tasks)
+        if new_hash == self.hash and not force:
+            return False
+
+        self.hash = new_hash
+        self.store.meta_set(LAST_CHANGE, datetime.now().strftime("%H:%M"))
+        self.png = render(
+            tasks,
+            config.BOARD_WIDTH,
+            config.BOARD_HEIGHT,
+            changed_at=self.store.meta_get(LAST_CHANGE),
+        )
+        log.info("rendered board — %s task(s), hash %s", len(tasks), self.hash)
+        return True
+
+
+def build_app(board: Board, mark_done: Callable[[int], Awaitable[bool]]) -> web.Application:
+    app = web.Application()
+
+    def seen_kindle(request: web.Request) -> None:
+        """Record that something fetched the board — surfaced by /status later.
+
+        A Kindle that has silently stopped polling is the likeliest failure in
+        this system, and nothing else would reveal it.
+        """
+        board.store.meta_set(LAST_POLL, datetime.now().isoformat(timespec="seconds"))
+
+    async def get_hash(request: web.Request) -> web.Response:
+        seen_kindle(request)
+        return web.Response(text=board.hash, content_type="text/plain")
+
+    async def get_png(request: web.Request) -> web.Response:
+        seen_kindle(request)
+        if request.headers.get("If-None-Match") == board.hash:
+            return web.Response(status=304)
+        return web.Response(
+            body=board.png,
+            content_type="image/png",
+            headers={"ETag": board.hash, "Cache-Control": "no-cache"},
+        )
+
+    async def get_tasks(request: web.Request) -> web.Response:
+        seen_kindle(request)
+        rows = board.store.board()
+        payload = [
+            {
+                "id": str(r["message_id"]),
+                "text": r["content"],
+                "done": bool(r["done"]),
+                "priority": bool(r["priority"]),
+            }
+            for r in rows
+        ]
+        return web.Response(
+            text=json.dumps({"hash": board.hash, "tasks": payload}, ensure_ascii=False),
+            content_type="application/json",
+        )
+
+    async def post_complete(request: web.Request) -> web.Response:
+        try:
+            data = await request.json()
+            message_id = int(data["message_id"])
+        except (ValueError, KeyError, TypeError, json.JSONDecodeError):
+            raise web.HTTPBadRequest(text='expected {"message_id": <int>}')
+
+        if not await mark_done(message_id):
+            raise web.HTTPNotFound(text="unknown task")
+        return web.json_response({"ok": True, "hash": board.hash})
+
+    async def post_clear(request: web.Request) -> web.Response:
+        try:
+            scope = (await request.json()).get("scope", "all")
+        except json.JSONDecodeError:
+            scope = "all"
+        try:
+            n = board.store.clear(scope)
+        except ValueError as exc:
+            raise web.HTTPBadRequest(text=str(exc))
+        board.refresh()
+        log.info("cleared %s task(s), scope=%s", n, scope)
+        return web.json_response({"cleared": n, "scope": scope, "hash": board.hash})
+
+    async def get_stats(request: web.Request) -> web.Response:
+        today = datetime.now().date()
+        if month := request.query.get("month"):
+            start = datetime.strptime(month, "%Y-%m").date().replace(day=1)
+            nxt = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+            end = min(nxt - timedelta(days=1), today)
+            return web.json_response(board.store.stats_range(start.isoformat(), end.isoformat()))
+        if days := request.query.get("days"):
+            start = today - timedelta(days=int(days) - 1)
+            return web.json_response(board.store.stats_range(start.isoformat(), today.isoformat()))
+        day = request.query.get("day", today.isoformat())
+        return web.json_response({"date": day, **board.store.stats_day(day)})
+
+    async def post_refresh(request: web.Request) -> web.Response:
+        board.refresh(force=True)
+        return web.json_response({"ok": True, "hash": board.hash})
+
+    app.router.add_post("/refresh", post_refresh)
+    app.router.add_post("/clear", post_clear)
+    app.router.add_get("/stats", get_stats)
+    app.router.add_get("/hash", get_hash)
+    app.router.add_get("/dash.png", get_png)
+    app.router.add_get("/tasks.json", get_tasks)
+    app.router.add_post("/complete", post_complete)
+    return app
+
+
+async def serve(app: web.Application) -> web.AppRunner:
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    # 0.0.0.0 not 127.0.0.1 — otherwise it works in your browser but the Kindle
+    # gets connection refused.
+    site = web.TCPSite(runner, config.HOST, config.PORT)
+    try:
+        await site.start()
+    except OSError as exc:
+        if exc.errno != errno.EADDRINUSE:
+            raise
+        await runner.cleanup()
+        # Two live instances both react to messages and both write the same
+        # SQLite file, so fail loudly rather than letting a second one linger.
+        raise SystemExit(
+            f"Port {config.PORT} is already in use — an instance is probably "
+            f"still running.\n  Stop it with:  make stop\n"
+            f"  Or see what has it:  lsof -nP -iTCP:{config.PORT} -sTCP:LISTEN"
+        ) from None
+    log.info("serving on http://%s:%s", config.HOST, config.PORT)
+    return runner

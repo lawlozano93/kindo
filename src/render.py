@@ -1,0 +1,160 @@
+"""Board renderer.
+
+Pure white background and pure black ink — the physical panel supplies the paper
+tone, so rendering the cream would just wash out contrast.
+
+Emoji are never drawn. On a 16-level grayscale panel they collapse into
+indistinguishable smudges, so priority and done get their own visual language:
+a left rule for priority, a filled box and strikethrough for done.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+WHITE, BLACK, GREY, HAIRLINE = 255, 0, 128, 190
+
+MARGIN = 56
+BOX = 36
+GAP = 26
+ROW_H = 82
+HEADER_RULE_Y = 172
+FIRST_ROW_Y = 218
+FOOTER_H = 70
+
+FONT_CANDIDATES = [
+    "/System/Library/Fonts/Helvetica.ttc",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+]
+
+
+def _font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
+    for path in FONT_CANDIDATES:
+        if Path(path).exists():
+            try:
+                # Helvetica.ttc index 1 is Bold.
+                return ImageFont.truetype(path, size, index=1 if bold and path.endswith(".ttc") else 0)
+            except OSError:
+                continue
+    return ImageFont.load_default(size)
+
+
+def content_hash(tasks: list[sqlite3.Row]) -> str:
+    """Fingerprint of what's *visible*.
+
+    Deliberately excludes any timestamp. If the hash moved on every render the
+    Kindle would download the full PNG every poll, which is exactly the battery
+    cost the /hash endpoint exists to avoid.
+    """
+    h = hashlib.sha256()
+    for t in tasks:
+        h.update(f"{t['message_id']}|{t['content']}|{t['done']}|{t['priority']}\n".encode())
+    return h.hexdigest()[:16]
+
+
+def _fit(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> str:
+    if font.getlength(text) <= max_width:
+        return text
+    ellipsis = "…"
+    while text and font.getlength(text + ellipsis) > max_width:
+        text = text[:-1]
+    return text.rstrip() + ellipsis
+
+
+def render(
+    tasks: list[sqlite3.Row],
+    width: int,
+    height: int,
+    changed_at: str | None = None,
+) -> bytes:
+    img = Image.new("L", (width, height), WHITE)
+    d = ImageDraw.Draw(img)
+
+    f_date = _font(46, bold=True)
+    f_count = _font(32)
+    f_row = _font(38)
+    f_row_bold = _font(38, bold=True)
+    f_foot = _font(24)
+
+    open_tasks = [t for t in tasks if not t["done"]]
+    done_tasks = [t for t in tasks if t["done"]]
+
+    d.text((MARGIN, 48), datetime.now().strftime("%A %-d %B"), font=f_date, fill=BLACK)
+    if changed_at:
+        d.text((MARGIN, 110), f"updated as of {changed_at}", font=f_foot, fill=GREY)
+    count = f"{len(open_tasks)} open"
+    d.text((width - MARGIN - f_count.getlength(count), 64), count, font=f_count, fill=BLACK)
+    d.rectangle([MARGIN, HEADER_RULE_Y, width - MARGIN, HEADER_RULE_Y + 3], fill=BLACK)
+
+    text_x = MARGIN + BOX + GAP
+    max_text = width - text_x - MARGIN
+    capacity = (height - FIRST_ROW_Y - FOOTER_H) // ROW_H
+
+    if not tasks:
+        msg = "Nothing to do"
+        f_empty = _font(44)
+        d.text(
+            ((width - f_empty.getlength(msg)) / 2, height / 2 - 40),
+            msg,
+            font=f_empty,
+            fill=GREY,
+        )
+    else:
+        y = FIRST_ROW_Y
+        drawn = 0
+        for task in open_tasks + done_tasks:
+            if drawn >= capacity:
+                break
+            if drawn == len(open_tasks) and done_tasks and open_tasks:
+                d.rectangle([MARGIN, y - 14, width - MARGIN, y - 13], fill=HAIRLINE)
+
+            done = bool(task["done"])
+            ink = GREY if done else BLACK
+            box = [MARGIN, y + 6, MARGIN + BOX, y + 6 + BOX]
+
+            if done:
+                d.rounded_rectangle(box, radius=5, fill=ink)
+            else:
+                d.rounded_rectangle(box, radius=5, outline=ink, width=3)
+
+            if task["priority"] and not done:
+                d.rectangle([24, y + 2, 31, y + ROW_H - 22], fill=BLACK)
+
+            font = f_row_bold if (task["priority"] and not done) else f_row
+            # Carry-over is automatic — a task simply stays until ticked. The age
+            # badge is what makes that visible, so a task quietly rotting for a
+            # week actually says so.
+            age = task["age_days"] if "age_days" in task.keys() else 0
+            badge = f"{age}d" if (age and age >= 1 and not done) else ""
+            badge_w = int(f_foot.getlength(badge)) + 20 if badge else 0
+
+            label = _fit(task["content"], font, max_text - badge_w)
+            d.text((text_x, y + 2), label, font=font, fill=ink)
+            if badge:
+                d.text((width - MARGIN - badge_w + 20, y + 12), badge, font=f_foot, fill=GREY)
+
+            if done:
+                # Anchor to the font's ascent so the line crosses the x-height
+                # rather than landing on the baseline and reading as an underline.
+                ascent, _ = font.getmetrics()
+                mid = y + 2 + int(ascent * 0.58)
+                d.rectangle([text_x, mid, text_x + font.getlength(label), mid + 2], fill=ink)
+
+            y += ROW_H
+            drawn += 1
+
+        hidden = len(tasks) - drawn
+        if hidden > 0:
+            d.text((text_x, y + 6), f"+{hidden} more", font=f_foot, fill=GREY)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
