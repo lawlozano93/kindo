@@ -11,10 +11,13 @@
 # single source of truth and the task is reactable like any other.
 
 set -euo pipefail
-set -a; . "$HOME/kindle/.env"; set +a
+# Resolve the repo from this script's own location, so the checkout can live
+# anywhere. Raycast runs script commands in place, so $0 is reliable.
+KINDO_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+set -a; . "$KINDO_DIR/.env" 2>/dev/null; set +a
 
 if [ -z "${DISCORD_WEBHOOK_URL:-}" ]; then
-  echo "DISCORD_WEBHOOK_URL not set in ~/kindle/.env"; exit 1
+  echo "DISCORD_WEBHOOK_URL not set in $KINDO_DIR/.env"; exit 1
 fi
 
 # jq builds the JSON — string interpolation breaks on quotes and apostrophes,

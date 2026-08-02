@@ -1,8 +1,9 @@
 # Kindo device settings. Edit this file, not run.sh.
 
-# Where the board server lives. Set a DHCP reservation for this address —
-# if it moves on a lease renewal the board silently stops updating.
-SERVER="http://192.168.55.196:8080"
+# CHANGE THIS to wherever the board server runs. `ipconfig getifaddr en0` on a
+# Mac, `hostname -I` on Linux. Set a DHCP reservation for it — if the address
+# moves on a lease renewal the board silently stops updating.
+SERVER="http://192.168.1.100:8080"
 
 # Seconds between polls. Each poll is a few bytes unless the board changed,
 # so this is cheaper than it looks.

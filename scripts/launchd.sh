@@ -10,7 +10,8 @@
 
 set -uo pipefail
 
-LABEL="com.lawlozano93.kindo"
+LABEL="com.kindo.board"
+LEGACY_LABEL="com.lawlozano93.kindo"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 UV="$(command -v uv || echo "$HOME/.local/bin/uv")"
@@ -51,6 +52,9 @@ PLIST_EOF
 	# Anything started by hand would hold the port.
 	pkill -f "src.main" 2>/dev/null
 	sleep 1
+	# Also clear any agent from before the label was made generic.
+	launchctl bootout "$DOMAIN/$LEGACY_LABEL" 2>/dev/null
+	rm -f "$HOME/Library/LaunchAgents/$LEGACY_LABEL.plist"
 	launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null
 	launchctl bootstrap "$DOMAIN" "$PLIST" || { echo "bootstrap failed"; exit 1; }
 	echo "installed — starts at login and restarts on crash"

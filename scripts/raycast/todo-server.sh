@@ -11,7 +11,7 @@
 # bot is down too, so there'd be nothing listening to hear a /start.
 
 set -uo pipefail
-DIR="$HOME/kindle"
+DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 set -a; . "$DIR/.env" 2>/dev/null; set +a
 BASE="http://127.0.0.1:${PORT:-8080}"
 
