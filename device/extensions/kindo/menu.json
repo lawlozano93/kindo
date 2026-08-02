@@ -6,7 +6,9 @@
 			"items": [
 				{ "name": "Start board", "priority": 1, "action": "sh run.sh", "status": false },
 				{ "name": "Stop board",  "priority": 2, "action": "sh run.sh stop", "status": false },
-				{ "name": "Capability probe", "priority": 3, "action": "sh probe.sh", "status": false }
+				{ "name": "Enable autostart",  "priority": 3, "action": "sh autostart-install.sh", "status": false },
+				{ "name": "Disable autostart", "priority": 4, "action": "sh autostart-remove.sh", "status": false },
+				{ "name": "Capability probe", "priority": 5, "action": "sh probe.sh", "status": false }
 			]
 		}
 	]

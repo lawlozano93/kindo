@@ -493,6 +493,18 @@ instead of blitting a PNG, rows were already real tap targets. Serving
 ### Phase 6 — Make it permanent
 - [ ] `launchd` agent on the Mac, or migrate to Pi / Oracle Cloud
 - [ ] Static DHCP lease so the Kindle's target IP never moves
+- [x] Kindle autostart — **built, deliberately not enabled**
+
+**Why autostart is off.** It writes an upstart job to `/etc/init` and makes the
+board the device's default state from boot: reading then means quitting Kindo
+first, and it returns on the next reboot. That's right for a dedicated wall
+display and wrong for a Kindle you also read on — which this one is.
+
+The home-screen tile gives the same one-tap access without taking the device
+over, and without writing anything outside `/mnt/us`.
+
+`Enable autostart` / `Disable autostart` stay in the KUAL menu for a future
+dedicated device. Nothing touches the root partition until one is run.
 
 ---
 
