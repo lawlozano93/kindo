@@ -121,6 +121,29 @@ All replies are ephemeral, and everything is locked to the server owner.
 `/preview` posts the rendered board into the channel, so you can see what's on the
 wall from anywhere.
 
+### Raycast (optional)
+
+Five script commands in [`scripts/raycast/`](scripts/raycast/). Add that folder
+under **Raycast → Extensions → Script Commands → Add Directories**. They read
+`~/kindle/.env` directly, so no credentials are duplicated.
+
+| Command | Does |
+|---|---|
+| **Add Todo** | posts to the Discord webhook — bind a hotkey |
+| **Todo Board** | live in Raycast's root search: `● 3 open · 2 done today` |
+| **Refresh Board** | force a re-render |
+| **Todo Server** | start / stop / restart / status |
+| **Clear Board** | completed only, or everything |
+
+Capture goes *through Discord* rather than straight to the server, so Discord
+stays the single source of truth and the task is reactable like any other.
+
+Clear Board takes a dropdown rather than a bare hotkey on purpose — every other
+command is safe to fire by reflex, and that one isn't.
+
+Requires `jq`. The equivalent on iOS is a Shortcut doing the same webhook POST,
+which also gets you Siri and the share sheet.
+
 ### HTTP API
 
 | | | |
