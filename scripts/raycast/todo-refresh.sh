@@ -7,10 +7,13 @@
 # @raycast.packageName Kindo
 
 set -uo pipefail
-# Resolve the repo from this script's own location, so the checkout can live
-# anywhere. Raycast runs script commands in place, so $0 is reliable.
-KINDO_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-set -a; . "$KINDO_DIR/.env" 2>/dev/null; set +a
+# Locate the checkout: an explicit override, then two levels up (repo layout),
+# then the common default — the scripts may be registered in place or copied
+# into a Raycast scripts folder.
+for _c in "${KINDO_DIR:-}" "$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)" "$HOME/kindle"; do
+  [ -n "$_c" ] && [ -f "$_c/.env" ] && { KINDO_DIR="$_c"; break; }
+done
+[ -f "${KINDO_DIR:-}/.env" ] && { set -a; . "$KINDO_DIR/.env"; set +a; }
 BASE="http://127.0.0.1:${PORT:-8080}"
 
 if out=$(curl -sf --max-time 3 -X POST "$BASE/refresh"); then

@@ -142,9 +142,19 @@ wall from anywhere.
 
 ### Raycast (optional)
 
-Five script commands in [`scripts/raycast/`](scripts/raycast/). Add that folder
-under **Raycast → Extensions → Script Commands → Add Directories**. They read
-`~/kindle/.env` directly, so no credentials are duplicated.
+Five script commands in [`scripts/raycast/`](scripts/raycast/). Either add that
+folder under **Raycast → Extensions → Script Commands → Add Directories**, or copy
+the scripts into a folder you've already registered.
+
+Two things that will otherwise waste your time:
+
+- **They must be executable.** Raycast silently ignores files without the
+  executable bit, so they simply never appear. `chmod +x todo-*.sh`.
+- **If you copy them out of the repo**, they can't find `.env` by walking up. They
+  fall back to `~/kindle/.env`; for a checkout anywhere else, set `KINDO_DIR` to
+  its path.
+
+Credentials are read from `.env` rather than duplicated into the scripts.
 
 | Command | Does |
 |---|---|

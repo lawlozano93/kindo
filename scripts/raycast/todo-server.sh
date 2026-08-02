@@ -11,8 +11,14 @@
 # bot is down too, so there'd be nothing listening to hear a /start.
 
 set -uo pipefail
-DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-set -a; . "$DIR/.env" 2>/dev/null; set +a
+# Locate the checkout: an explicit override, then two levels up (repo layout),
+# then the common default.
+for _c in "${KINDO_DIR:-}" "$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)" "$HOME/kindle"; do
+  [ -n "$_c" ] && [ -f "$_c/.env" ] && { KINDO_DIR="$_c"; break; }
+done
+[ -f "${KINDO_DIR:-}/.env" ] || { echo "Kindo: .env not found — set KINDO_DIR"; exit 1; }
+DIR="$KINDO_DIR"
+set -a; . "$DIR/.env"; set +a
 BASE="http://127.0.0.1:${PORT:-8080}"
 
 running() { curl -sf --max-time 2 "$BASE/hash" > /dev/null 2>&1; }

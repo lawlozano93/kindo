@@ -10,11 +10,16 @@
 # Posts into Discord rather than straight to the server, so Discord stays the
 # single source of truth and the task is reactable like any other.
 
-set -euo pipefail
-# Resolve the repo from this script's own location, so the checkout can live
-# anywhere. Raycast runs script commands in place, so $0 is reliable.
-KINDO_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-set -a; . "$KINDO_DIR/.env" 2>/dev/null; set +a
+set -uo pipefail
+
+# Locate the checkout. These scripts may be registered in place (repo layout) or
+# copied into a Raycast scripts folder, so try an explicit override, then two
+# levels up, then the common default.
+for _c in "${KINDO_DIR:-}" "$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)" "$HOME/kindle"; do
+  [ -n "$_c" ] && [ -f "$_c/.env" ] && { KINDO_DIR="$_c"; break; }
+done
+[ -f "${KINDO_DIR:-}/.env" ] || { echo "Kindo: .env not found — set KINDO_DIR to your checkout"; exit 1; }
+set -a; . "$KINDO_DIR/.env"; set +a
 
 if [ -z "${DISCORD_WEBHOOK_URL:-}" ]; then
   echo "DISCORD_WEBHOOK_URL not set in $KINDO_DIR/.env"; exit 1
