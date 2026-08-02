@@ -1,0 +1,28 @@
+{
+	"items": [
+		{
+			"name": "Kindo",
+			"priority": 0,
+			"items": [
+				{
+					"name": "Start Kindo",
+					"priority": 1,
+					"action": "/mnt/us/kindo/kindo.sh",
+					"status": false
+				},
+				{
+					"name": "Start Kindo (shell client)",
+					"priority": 2,
+					"action": "sh run.sh",
+					"status": false
+				},
+				{
+					"name": "Stop shell client",
+					"priority": 3,
+					"action": "sh run.sh stop",
+					"status": false
+				}
+			]
+		}
+	]
+}

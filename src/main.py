@@ -31,7 +31,7 @@ async def run() -> None:
     board = Board(store)
 
     bot = TodoBot(store, board)
-    app = build_app(board, mark_done=lambda mid: bot.mark_done_from_device(mid))
+    app = build_app(board, set_done=lambda mid, done: bot.set_done_from_device(mid, done))
 
     runner = await serve(app)
     try:

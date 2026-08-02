@@ -455,10 +455,17 @@ battery cost.
 - [x] ETag / 304 so an unchanged board costs one tiny request
 - [x] **Checkpoint: open `/dash.png` in a browser and see a real board** ✅
 
-### Phase 3 — Kindle display
-- [ ] KUAL extension, poll loop, fbink
-- [ ] Framework stop/restore, sleep prevention
-- [ ] Tap-anywhere manual refresh
+### Phase 3 — Kindle client ✅
+Built twice. The shell + `fbink` client works but can't own the screen; the Lua
+app replaced it and is what actually runs.
+
+- [x] Shell client — KUAL extension, poll loop, `fbink` *(kept as a fallback)*
+- [x] **Standalone Lua app** — `device/kindo/`, own launcher and KUAL entry
+- [x] Screen ownership without stopping the framework
+- [x] Native widget rendering from `/tasks.json` — no server-side PNG
+- [x] Tap a row to toggle done, optimistic with rollback
+- [x] Refresh / Quit as labelled tap targets
+- [x] Auto-refresh on a timer
 - [ ] Measure real battery life over a few days
 
 ### Phase 4 — Quick capture & control
@@ -475,8 +482,13 @@ battery cost.
 - [ ] Apple Shortcut *(you — same webhook POST, gets Share Sheet + Siri)*
 - [ ] Add `scripts/raycast/` as a script directory in Raycast settings
 
-### Phase 5 — Tap to complete *(optional, decide after living with Phase 3)*
-- [ ] KOReader plugin
+### Phase 5 — Tap to complete ✅ *(absorbed into phase 3)*
+Deferred as optional, then arrived for free: once the client drew its own widgets
+instead of blitting a PNG, rows were already real tap targets. Serving
+`/tasks.json` alongside `/dash.png` from the start is what made the pivot cheap.
+
+- [x] Toggle from the device, both directions
+- [ ] Re-invite the bot with Manage Messages so unticking clears a human ✅
 
 ### Phase 6 — Make it permanent
 - [ ] `launchd` agent on the Mac, or migrate to Pi / Oracle Cloud
@@ -488,6 +500,18 @@ battery cost.
 
 Things that will each cost an hour if missed:
 
+- [x] **Never stop the Kindle framework.** `stop lab126_gui` sends SIGTERM to
+      whatever KUAL launched *and* trips the system watchdog — it rebooted the
+      device. Take the screen the way KOReader does on FW ≥ 5.7.2: disable
+      `pillow`, `SIGSTOP awesome`, reverse both on exit
+- [x] KOReader's modules read globals at **require** time, not call time. Set
+      `G_reader_settings` before `require("device")` and run
+      `CanvasContext:init(Device)` before the font layer, or it dies inside
+      KOReader with errors that never mention your code
+- [x] Position a strikethrough from the text widget's measured height. A
+      hardcoded offset landed above the glyphs and read as an underline
+- [x] Leave a dead gap between adjacent tap targets — a missed tap is
+      recoverable, a silently mistapped neighbour is not
 - [x] `import src` before `aiohttp` — uv's Python has no CA bundle, and recent
       aiohttp builds its SSL context *at import time*, so setting `SSL_CERT_FILE`
       afterwards silently does nothing. Handled in `src/__init__.py`

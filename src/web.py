@@ -51,7 +51,9 @@ class Board:
         return True
 
 
-def build_app(board: Board, mark_done: Callable[[int], Awaitable[bool]]) -> web.Application:
+def build_app(
+    board: Board, set_done: Callable[[int, bool], Awaitable[tuple[bool, str | None]]]
+) -> web.Application:
     app = web.Application()
 
     def seen_kindle(request: web.Request) -> None:
@@ -97,12 +99,14 @@ def build_app(board: Board, mark_done: Callable[[int], Awaitable[bool]]) -> web.
         try:
             data = await request.json()
             message_id = int(data["message_id"])
+            done = bool(data.get("done", True))
         except (ValueError, KeyError, TypeError, json.JSONDecodeError):
-            raise web.HTTPBadRequest(text='expected {"message_id": <int>}')
+            raise web.HTTPBadRequest(text='expected {"message_id": <int>, "done": <bool>}')
 
-        if not await mark_done(message_id):
+        ok, warning = await set_done(message_id, done)
+        if not ok:
             raise web.HTTPNotFound(text="unknown task")
-        return web.json_response({"ok": True, "hash": board.hash})
+        return web.json_response({"ok": True, "done": done, "hash": board.hash, "warning": warning})
 
     async def post_clear(request: web.Request) -> web.Response:
         try:

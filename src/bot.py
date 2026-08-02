@@ -233,22 +233,56 @@ class TodoBot(discord.Client):
 
     # -- called by the Kindle endpoint (phase 2) -----------------------------
 
-    async def mark_done_from_device(self, message_id: int) -> bool:
-        """Mark done locally, then make it visible in Discord.
+    async def set_done_from_device(self, message_id: int, done: bool) -> tuple[bool, str | None]:
+        """Toggle a task from the Kindle and mirror it into Discord.
 
-        We can't edit someone else's message, so completion from the Kindle shows
-        as a second, distinct tick rather than matching the Discord-side one.
+        Returns (ok, warning). A warning means the local state changed but
+        Discord didn't fully agree — worth surfacing, because reconciliation
+        would otherwise silently undo it on the next restart.
         """
         if self.store.get(message_id) is None:
-            return False
-        self.store.set_done(message_id, True)
+            return False, None
+        self.store.set_done(message_id, done)
         self._changed()
 
         channel = self.get_channel(config.CHANNEL_ID)
+        if channel is None:
+            self.store.outbox_add(message_id, "done" if done else "undone")
+            return True, "channel unavailable"
+
         try:
             message = await channel.fetch_message(message_id)
-            await message.add_reaction(config.DONE_VIA_KINDLE)
-        except (discord.HTTPException, AttributeError) as exc:
-            log.warning("Marked %s done locally but Discord write failed: %s", message_id, exc)
-            self.store.outbox_add(message_id, "done_via_kindle")
-        return True
+        except discord.HTTPException as exc:
+            log.warning("Set %s done=%s locally; fetch failed: %s", message_id, done, exc)
+            self.store.outbox_add(message_id, "done" if done else "undone")
+            return True, "could not reach Discord"
+
+        if done:
+            # We can't edit someone else's message, so device-side completion
+            # shows as a second, distinct tick rather than matching the one you'd
+            # add by hand in Discord.
+            try:
+                await message.add_reaction(config.DONE_VIA_KINDLE)
+            except discord.HTTPException as exc:
+                log.warning("Could not tick %s in Discord: %s", message_id, exc)
+                return True, "could not tick in Discord"
+            return True, None
+
+        # Un-completing has to clear every tick, including ones other people
+        # added. Removing someone else's reaction needs Manage Messages.
+        warning = None
+        for reaction in message.reactions:
+            if str(reaction.emoji) not in (config.DONE, config.DONE_VIA_KINDLE):
+                continue
+            try:
+                async for user in reaction.users():
+                    if user.id == self.user.id and str(reaction.emoji) == config.DONE:
+                        continue  # keep our pre-added tick as the tap target
+                    await message.remove_reaction(reaction.emoji, user)
+            except discord.Forbidden:
+                warning = "needs Manage Messages to untick in Discord"
+                log.warning("Missing Manage Messages; %s stays ticked in Discord", message_id)
+            except discord.HTTPException as exc:
+                warning = "partial Discord update"
+                log.warning("Could not untick %s: %s", message_id, exc)
+        return True, warning
