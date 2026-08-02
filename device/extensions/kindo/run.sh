@@ -14,8 +14,12 @@ STATE=/tmp/kindo
 LOG="$DIR/kindo.log"
 PIDFILE="$STATE/pid"
 
-# Prefer a bundled copy so the package doesn't depend on MRPI being installed.
-for candidate in "$DIR/bin/fbink" /mnt/us/libkh/bin/fbink /mnt/us/koreader/fbink; do
+# fbink isn't bundled: upstream only publishes source, and the prebuilt Kindle
+# binaries are forum attachments whose redistribution would drag GPL obligations
+# into an MIT project. Every route to KUAL installs one of these copies anyway.
+# Drop your own build at $DIR/bin/fbink and it wins.
+for candidate in "$DIR/bin/fbink" /mnt/us/libkh/bin/fbink /mnt/us/koreader/fbink \
+	/mnt/us/extensions/MRInstaller/bin/KHF/fbink /usr/bin/fbink; do
 	[ -x "$candidate" ] && { FBINK="$candidate"; break; }
 done
 
@@ -42,7 +46,14 @@ rm -f "$STATE/tap" "$STATE/quit"
 : > "$LOG"
 echo $$ > "$PIDFILE"
 
-[ -z "$FBINK" ] && { log "FATAL: no fbink found"; exit 1; }
+if [ -z "$FBINK" ]; then
+	# Reaches KUAL's own output, not just the log — otherwise this looks like
+	# the board simply failing to start for no reason.
+	echo "Kindo: fbink not found."
+	echo "Install MRPI (it ships fbink), or drop a build at extensions/kindo/bin/fbink"
+	log "FATAL: no fbink on any known path"
+	exit 1
+fi
 log "starting, fbink=$FBINK server=$SERVER"
 
 # ------------------------------------------------------------------ transport
