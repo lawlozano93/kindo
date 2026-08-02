@@ -94,6 +94,25 @@ webhook rather than posting, so it won't leave a test message behind.
 
 Open <http://localhost:8080/dash.png> to see the board.
 
+### Keeping it running
+
+```bash
+make launchd-install
+```
+
+Installs a `launchd` agent: starts at login, restarts on crash, logs to
+`data/todo.log`. `make launchd-status` to check it, `make launchd-uninstall` to
+remove it. It also enables Discord's `/restart`, which works by exiting cleanly
+and letting the supervisor bring it back.
+
+It's a LaunchAgent rather than a Daemon, so it runs as you and can read `.env` —
+at the cost of starting at *login* rather than boot. That's the real limit of
+hosting this on a laptop; a Pi or a free-tier VM avoids it.
+
+No Docker. This is one Python process, and on macOS `launchd` already supervises
+processes — adding Docker Desktop would mean a 1–2 GB Linux VM to babysit 120 MB
+of Python.
+
 ### On the Kindle
 
 Copy `device/extensions/kindo/` and `device/documents/Kindo.sh` onto the device

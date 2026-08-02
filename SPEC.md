@@ -491,8 +491,18 @@ instead of blitting a PNG, rows were already real tap targets. Serving
 - [ ] Re-invite the bot with Manage Messages so unticking clears a human ✅
 
 ### Phase 6 — Make it permanent
-- [ ] `launchd` agent on the Mac, or migrate to Pi / Oracle Cloud
+- [x] `launchd` agent — `scripts/launchd.sh`, `make launchd-install`
+- [x] Plain `KeepAlive` (not `SuccessfulExit`) so `/restart` can work by exiting
+      cleanly and letting launchd revive it. Verified: `kill -9` came back in ~1s
+- [x] A **LaunchAgent**, not a Daemon — runs as you, so it reads `.env` and writes
+      the project directory without permission gymnastics. Costs boot-time start:
+      it begins at *login*, the honest limit of hosting on a laptop
 - [ ] Static DHCP lease so the Kindle's target IP never moves
+- [ ] Migrate to a Pi or free-tier VM if you want it up without being logged in
+
+**Docker is not used and isn't planned.** This is one Python process; `launchd`
+on macOS and `systemd` on Linux cover it. Docker Desktop on a Mac would add a
+1–2 GB Linux VM to supervise 120 MB of Python.
 - [x] Kindle autostart — **built, deliberately not enabled**
 
 **Why autostart is off.** It writes an upstart job to `/etc/init` and makes the
@@ -605,7 +615,7 @@ Verify before committing to the approach.
 
 ### Release checklist
 
-- [ ] `docker compose up` path for Pi/Linux — no Python knowledge required
+- [ ] A `systemd` unit for Pi/Linux, mirroring `scripts/launchd.sh`
 - [ ] Prebuilt KUAL `.zip` as a GitHub release artifact
 - [ ] README: portal screenshots, and a GIF of typing in Discord → board updating
 - [ ] MIT licence
