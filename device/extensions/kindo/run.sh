@@ -156,18 +156,32 @@ watch_taps() {
 	[ -z "$dev" ] && { log "no touch device; taps disabled"; return; }
 	log "watching $dev"
 
-	hexdump -e '1/4 "%u " 1/4 "%u " 1/2 "%u " 1/2 "%u " 1/4 "%d\n"' "$dev" 2>/dev/null |
-		awk -v out="$STATE/tap" '
-			$3 == 3 && $4 == 53 { x = $5 }
-			$3 == 3 && $4 == 54 { y = $5 }
-			# Commit on SYN_REPORT so we act on a finished gesture, not on the
-			# half-updated coordinates mid-stream.
-			$3 == 0 && $4 == 0 && x != "" && y != "" {
-				print x, y > out
-				close(out)
-				x = ""; y = ""
-			}
-		'
+	while :; do
+		# Read the gesture in two steps rather than streaming the device into a
+		# pipe. Piping hexdump straight from /dev/input looks tidier, but its
+		# stdout is then fully buffered — roughly 4KB, or ~160 events — so the
+		# first several taps produce nothing at all and then arrive in a burst.
+		#
+		# Instead: block for the first event, sweep up the rest of the gesture,
+		# then decode a finite file, which flushes when hexdump exits.
+		dd if="$dev" bs=16 count=1 of="$STATE/ev.head" 2> /dev/null || continue
+		timeout 1 dd if="$dev" bs=16 count=64 of="$STATE/ev.tail" 2> /dev/null
+		cat "$STATE/ev.head" "$STATE/ev.tail" > "$STATE/ev.raw" 2> /dev/null
+		rm -f "$STATE/ev.tail"
+
+		hexdump -e '1/4 "%u " 1/4 "%u " 1/2 "%u " 1/2 "%u " 1/4 "%d\n"' \
+			"$STATE/ev.raw" 2> /dev/null |
+			awk -v out="$STATE/tap" '
+				$3 == 3 && $4 == 53 { x = $5 }
+				$3 == 3 && $4 == 54 { y = $5 }
+				# Keep the last complete pair in the gesture, so a drag resolves
+				# to where the finger lifted rather than where it landed.
+				$3 == 0 && $4 == 0 && x != "" && y != "" { lx = x; ly = y }
+				END { if (lx != "") print lx, ly > out }
+			'
+		# No debounce sleep: the sweep above already drained the rest of the
+		# gesture, so the extra second only added latency.
+	done
 }
 
 # --------------------------------------------------------------------- start
@@ -180,6 +194,17 @@ lipc-set-prop com.lab126.powerd preventScreenSaver 1 2> /dev/null
 watch_taps &
 WATCH_PID=$!
 
+# How finely we can check for a tap while idling. busybox only supports
+# fractional sleep when built with it, so probe once rather than assume.
+if sleep 0.2 2> /dev/null; then
+	TICK=0.2
+	TICKS=$((INTERVAL * 5))
+else
+	TICK=1
+	TICKS="$INTERVAL"
+fi
+log "tap polling every ${TICK}s"
+
 last_hash=""
 fails=0
 draws=0
@@ -187,6 +212,7 @@ stale=0
 
 while :; do
 	forced=0
+	want_flash=0
 	tapped=""
 
 	if [ -f "$STATE/tap" ]; then
@@ -212,21 +238,41 @@ while :; do
 				;;
 			__refresh)
 				forced=1
+				want_flash=1
 				"$FBINK" -q -m -y -1 "refreshing…"
 				;;
 			*)
 				# Toggle, so a mistap is undoable on the device.
 				if [ "$was_done" = "1" ]; then want=false; else want=true; fi
-				log "tap ($tx,$ty) -> $id done=$want"
+				log "tap ($tx,$ty) -> $id was_done=$was_done want=$want"
+				toggled=1
+				# Acknowledge before the round trip. The board is server-rendered
+				# so we can't flip the checkbox locally, but silence for a second
+				# reads as a missed tap — and then people tap again.
+				"$FBINK" -q -m -y -1 "saving…"
 				post "/complete" "{\"message_id\": $id, \"done\": $want}"
 				forced=1
+				skip_hash=1
 				;;
 		esac
 	fi
 
-	if fetch "$SERVER/hash" "$STATE/hash" 2> /dev/null; then
+	# After a tap we already know the board changed, so skip the /hash probe and
+	# go straight to the image — one fewer round trip on the path you feel.
+	if [ "${skip_hash:-0}" = 1 ]; then
+		skip_hash=0
+		new_hash="changed"
+		fails=0
+		got_hash=1
+	elif fetch "$SERVER/hash" "$STATE/hash" 2> /dev/null; then
 		new_hash="$(cat "$STATE/hash" 2> /dev/null)"
 		fails=0
+		got_hash=1
+	else
+		got_hash=0
+	fi
+
+	if [ "$got_hash" = 1 ]; then
 		if [ "$new_hash" != "$last_hash" ] || [ "$forced" = 1 ]; then
 			if fetch "$SERVER/dash.png" "$STATE/board.new"; then
 				mv "$STATE/board.new" "$STATE/board.png"
@@ -247,7 +293,7 @@ while :; do
 	# would otherwise leave it blank until a task happened to change.
 	if [ -f "$STATE/board.png" ]; then
 		draws=$((draws + 1))
-		if [ "$forced" = 1 ] || [ $((draws % FLASH_EVERY)) -eq 0 ]; then
+		if [ "${want_flash:-0}" = 1 ] || [ $((draws % FLASH_EVERY)) -eq 0 ]; then
 			draw flash
 		else
 			draw
@@ -255,10 +301,22 @@ while :; do
 	fi
 
 	# Short slices so a tap is picked up promptly rather than at the next poll.
+	# A single touch can straddle two reads, so the watcher occasionally emits
+	# the same gesture twice. Two toggles cancel out, which looks exactly like
+	# "tapping does nothing" — drop anything that landed while we were busy.
+	if [ "${toggled:-0}" = 1 ]; then
+		if [ -f "$STATE/tap" ]; then
+			log "dropped duplicate tap: $(cat "$STATE/tap" 2>/dev/null)"
+			rm -f "$STATE/tap"
+		fi
+		toggled=0
+	fi
+
 	i=0
-	while [ "$i" -lt "$INTERVAL" ]; do
+	while [ "$i" -lt "$TICKS" ]; do
 		[ -f "$STATE/tap" ] && break
-		sleep 1
+		[ -f "$STATE/quit" ] && break
+		sleep "$TICK"
 		i=$((i + 1))
 	done
 done

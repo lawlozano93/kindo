@@ -173,6 +173,7 @@ also gets you Siri and the share sheet.
 | Command | Does |
 |---|---|
 | **Add Todo** | posts to the Discord webhook — bind a hotkey |
+| **Toggle Task** | tick/untick by typing part of a task; blank lists the board |
 | **Todo Board** | live in Raycast's root search: `● 3 open · 2 done today` |
 | **Refresh Board** | force a re-render |
 | **Todo Server** | start / stop / restart / status |

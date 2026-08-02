@@ -23,7 +23,10 @@ WHITE, BLACK, GREY, HAIRLINE = 255, 0, 128, 190
 MARGIN = 56
 BOX = 36
 GAP = 26
-ROW_H = 82
+# 300ppi means 70px is under 6mm — tighter than a fingertip reliably hits.
+# At 104 the inset hit area is ~92px (~7.8mm), which is comfortable, and 12 rows
+# still fit on the panel.
+ROW_H = 104
 HEADER_RULE_Y = 172
 FIRST_ROW_Y = 218
 FOOTER_H = 96
@@ -119,7 +122,11 @@ def render(
 
     d.text((MARGIN, 48), datetime.now().strftime("%A %-d %B"), font=f_date, fill=BLACK)
     if changed_at:
-        d.text((MARGIN, 110), f"updated as of {changed_at}", font=f_foot, fill=GREY)
+        # "updated as of" was a lie: the hash deliberately ignores the clock so
+        # an unchanged board isn't re-downloaded every poll, which means this
+        # stamp only moves when the content does. Say what it actually is —
+        # liveness is the client's job, and it prints "offline" when polls fail.
+        d.text((MARGIN, 110), f"last change {changed_at}", font=f_foot, fill=GREY)
     count = f"{len(open_tasks)} open"
     d.text((width - MARGIN - f_count.getlength(count), 64), count, font=f_count, fill=BLACK)
     d.rectangle([MARGIN, HEADER_RULE_Y, width - MARGIN, HEADER_RULE_Y + 3], fill=BLACK)
