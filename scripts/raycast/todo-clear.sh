@@ -34,4 +34,11 @@ if ! out=$(curl -sf --max-time 5 -X POST "$BASE/clear" \
 fi
 
 n=$(echo "$out" | jq -r '.cleared')
-echo "Cleared ${n} task$([ "$n" = 1 ] || echo s) — archived, stats unaffected"
+left=$(curl -sf --max-time 5 "$BASE/tasks.json" | jq '.tasks | length')
+
+# "0" on its own reads like a failure. Say why it was zero.
+if [ "$n" = "0" ]; then
+  echo "Nothing to clear — the board was already empty"
+else
+  echo "Cleared ${n} task$([ "$n" = 1 ] || echo s) · ${left:-?} left — archived, stats unaffected"
+fi

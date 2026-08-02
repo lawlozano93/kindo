@@ -96,11 +96,19 @@ def register(tree: app_commands.CommandTree, bot, board) -> None:
             return
         n = store.clear(scope.value)
         board.refresh()
-        await interaction.response.send_message(
-            f"Cleared **{n}** task{'' if n == 1 else 's'} ({scope.name}).\n"
-            f"-# Archived, not deleted — stats are unaffected.",
-            ephemeral=True,
-        )
+        left = len(store.board())
+
+        # A bare "0" reads as a failure. Say why it was zero, so a second run
+        # can't be mistaken for a broken one.
+        if n == 0:
+            body = f"Nothing to clear — no {scope.name} on the board."
+        else:
+            body = (
+                f"Cleared **{n}** task{'' if n == 1 else 's'} ({scope.name}) · "
+                f"**{left}** left.\n"
+                f"-# Archived, not deleted — stats are unaffected."
+            )
+        await interaction.response.send_message(body, ephemeral=True)
 
     @tree.command(name="stats", description="How much you're actually getting done")
     @app_commands.describe(period="Time window")
