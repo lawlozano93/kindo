@@ -26,7 +26,7 @@ GAP = 26
 ROW_H = 82
 HEADER_RULE_Y = 172
 FIRST_ROW_Y = 218
-FOOTER_H = 70
+FOOTER_H = 96
 
 FONT_CANDIDATES = [
     "/System/Library/Fonts/Helvetica.ttc",
@@ -67,6 +67,36 @@ def _fit(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> str:
     while text and font.getlength(text + ellipsis) > max_width:
         text = text[:-1]
     return text.rstrip() + ellipsis
+
+
+def row_map(tasks: list[sqlite3.Row], width: int, height: int) -> list[tuple]:
+    """Hit areas on the panel: (id, top, bottom, left, right, done).
+
+    The server draws the board, so it already knows the geometry. Handing it to
+    the client means a dumb device needs no layout logic — just "a tap at
+    (713, 340), what's that?" Which is what keeps the client small enough to be
+    shell rather than a Lua runtime.
+    """
+    open_tasks = [t for t in tasks if not t["done"]]
+    done_tasks = [t for t in tasks if t["done"]]
+    capacity = (height - FIRST_ROW_Y - FOOTER_H) // ROW_H
+
+    rows = []
+    y = FIRST_ROW_Y
+    for i, task in enumerate(open_tasks + done_tasks):
+        if i >= capacity:
+            break
+        # Inset the hit area so a slightly-off tap misses rather than silently
+        # ticking the neighbouring task.
+        rows.append((task["message_id"], y + 6, y + ROW_H - 6, 0, width, int(bool(task["done"]))))
+        y += ROW_H
+
+    # Labelled controls beat a hidden gesture: a tap target you can see is one
+    # you don't have to remember.
+    fy = height - FOOTER_H
+    rows.append(("__refresh", fy, height, 0, width // 2, 0))
+    rows.append(("__quit", fy, height, width // 2, width, 0))
+    return rows
 
 
 def render(
@@ -154,6 +184,12 @@ def render(
         hidden = len(tasks) - drawn
         if hidden > 0:
             d.text((text_x, y + 6), f"+{hidden} more", font=f_foot, fill=GREY)
+
+    fy = height - FOOTER_H
+    d.rectangle([MARGIN, fy, width - MARGIN, fy + 1], fill=HAIRLINE)
+    d.text((MARGIN, fy + 28), "Refresh", font=f_count, fill=BLACK)
+    quit_label = "Quit"
+    d.text((width - MARGIN - f_count.getlength(quit_label), fy + 28), quit_label, font=f_count, fill=BLACK)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)

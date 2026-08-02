@@ -16,7 +16,7 @@ from aiohttp import web
 
 from . import config
 from .db import Store
-from .render import content_hash, render
+from .render import content_hash, render, row_map
 
 log = logging.getLogger("todo.web")
 
@@ -138,6 +138,18 @@ def build_app(
         board.refresh(force=True)
         return web.json_response({"ok": True, "hash": board.hash})
 
+    async def get_rows(request: web.Request) -> web.Response:
+        """Row geometry as plain text: `id top bottom done`, one per line.
+
+        Deliberately not JSON — the lean client is a shell script, and awk reads
+        this in one line where parsing JSON would need a dependency.
+        """
+        seen_kindle(request)
+        rows = row_map(board.store.board(), config.BOARD_WIDTH, config.BOARD_HEIGHT)
+        body = "".join(f"{r[0]} {r[1]} {r[2]} {r[3]} {r[4]} {r[5]}\n" for r in rows)
+        return web.Response(text=body, content_type="text/plain")
+
+    app.router.add_get("/rows.txt", get_rows)
     app.router.add_post("/refresh", post_refresh)
     app.router.add_post("/clear", post_clear)
     app.router.add_get("/stats", get_stats)

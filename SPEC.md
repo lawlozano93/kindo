@@ -552,6 +552,45 @@ information or the permission:
 Leaving only what Discord genuinely requires a human for: create the app, copy the
 token, enable MESSAGE CONTENT, click the invite link.
 
+### The lean client — dropping the KOReader dependency
+
+The Lua app works but needs KOReader installed: `require("device")` alone drags in
+its device detection, input layer, power management and screen abstraction, plus
+freetype, harfbuzz and the font tree for text. Vendoring that subset means
+shipping most of KOReader — 20–40 MB, and coupled tightly enough to break on
+upstream refactors. Wrong trade for "download, copy, run".
+
+**Target package (~1 MB):**
+
+```
+kindo/
+├── bin/fbink          bundled static ARM build
+├── kindo.sh
+├── config.sh
+└── extensions/kindo/  KUAL entry
+```
+
+Requires a jailbroken Kindle with KUAL. Nothing else.
+
+The shell client failed the first time for two reasons, both now solved:
+
+- **Screen ownership** — it tried `stop framework`, which trips the watchdog.
+  The correct method (disable `pillow`, `SIGSTOP awesome`) is proven on-device.
+- **Touch coordinates** — it could only detect *that* a tap happened.
+
+- [x] `GET /rows.txt` — `id top bottom done`, one line per row. Plain text, not
+      JSON: the client is shell, and `awk` reads this in one line
+- [x] Server owns all layout. It draws the PNG, so it already knows the geometry —
+      the device does no layout maths, just `y -> task id`
+- [ ] Parse touch coordinates with busybox `hexdump -e`. An `input_event` on
+      32-bit ARM is 16 bytes: `tv_sec`, `tv_usec`, `type`, `code`, `value`
+- [ ] Bundle `fbink` (NiLuJe's static ARM build, ~500 KB) so MRPI isn't required
+- [ ] Retire the Lua app once this reaches parity; keep it in git history
+
+**Open risk:** whether the Kindle's busybox `hexdump` supports `-e`. If not, the
+choice is a small cross-compiled C helper or keeping the KOReader dependency.
+Verify before committing to the approach.
+
 ### Release checklist
 
 - [ ] `docker compose up` path for Pi/Linux — no Python knowledge required

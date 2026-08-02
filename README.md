@@ -14,14 +14,16 @@ where it costs nothing to keep on screen.
 
 ## Status
 
-**Working:** the Discord bot, task storage, the renderer, the HTTP API, slash
-commands, and Raycast integration.
+Working end to end on a Kindle Basic 4 (11th gen, FW 5.18.5): tasks go in from
+Discord, appear on the device, and tapping a row ticks them back in Discord.
 
-**Not built yet:** the Kindle client itself. Today you can run the server and open
-the board in a browser. The KUAL extension that draws it on the device is the next
-piece of work — see [SPEC.md](SPEC.md).
+Two pieces:
 
-So: interesting to read, usable as a Discord-driven todo API, not yet a wall display.
+- **Server** — Discord bot, SQLite, renderer, HTTP API, slash commands
+- **[Kindle client](device/)** — a shell script. No Python, no Lua, **no KOReader**
+
+Untested on other Kindle models. The client ships a capability probe that reports
+whether a given device has what it needs.
 
 ## Why Discord
 
@@ -56,9 +58,13 @@ history on every start. Stopping the server loses nothing.
 
 ## Requirements
 
-- Python 3.12+ and [uv](https://docs.astral.sh/uv/)
+- Python 3.12+ and [uv](https://docs.astral.sh/uv/), on something always-on
 - A Discord server you own
-- Eventually: a jailbroken Kindle with KUAL and `fbink`
+- A jailbroken Kindle with KUAL
+
+The server has to live somewhere that stays awake — a Pi, a spare box, a free-tier
+VM. A Kindle can't host it: Discord's gateway needs a persistent connection, which
+is the wrong shape for a device that sleeps aggressively.
 
 ## Setup
 
@@ -87,6 +93,12 @@ permissions, and that the webhook points at the same channel — it fetches the
 webhook rather than posting, so it won't leave a test message behind.
 
 Open <http://localhost:8080/dash.png> to see the board.
+
+### On the Kindle
+
+Copy `device/extensions/kindo/` and `device/documents/Kindo.sh` onto the device
+over USB, set `SERVER` in `config.sh`, and launch from KUAL — or from the **Kindo**
+tile that appears on the home screen. Full detail in [device/README.md](device/).
 
 ## Using it
 
@@ -117,7 +129,8 @@ wall from anywhere.
 | `GET` | `/dash.png` | the board, 1072×1448 grayscale |
 | `GET` | `/tasks.json` | raw task list |
 | `GET` | `/stats` | `?day=` · `?days=N` · `?month=YYYY-MM` |
-| `POST` | `/complete` | mark done from the device |
+| `GET` | `/rows.txt` | hit areas: `id top bottom left right done` |
+| `POST` | `/complete` | `{"message_id": …, "done": true\|false}` |
 | `POST` | `/clear` | `{"scope": "all"\|"done"}` |
 | `POST` | `/refresh` | force a re-render |
 
@@ -141,6 +154,11 @@ it's ticked. The age badge (`2d`) just makes that visible.
 **No emoji on the panel.** On 16-level grayscale, 🔥 and ✅ collapse into
 indistinguishable smudges. Priority is a left rule and bold weight; done is a filled
 box and a strikethrough.
+
+**The server owns all layout.** It draws the board, so it already knows where every
+row is — and publishes that at `/rows.txt`. The device computes nothing; a tap is
+`(x,y) -> which id?`, one line of `awk`. That asymmetry is what let the client shrink
+from a Lua app on KOReader's runtime to a shell script with no dependencies.
 
 Fuller reasoning, and everything still to build, is in [SPEC.md](SPEC.md).
 

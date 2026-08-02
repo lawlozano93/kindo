@@ -1,36 +1,33 @@
 #!/bin/sh
-# Kindo — poll the board server and draw it on the panel.
+# Kindo — the lean client.
 #
-# Runs until stopped. Everything it touches is restored on exit, including the
-# Kindle UI, so a crash or a kill leaves the device usable. If it ever doesn't,
-# a reboot always recovers.
+# No Lua, no KOReader. Needs only busybox, fbink, and curl or wget.
+#
+# All layout lives on the server: it draws the PNG and publishes the hit areas
+# at /rows.txt, so this script never computes a position. A tap becomes
+# "(x,y) -> which id?", which is one line of awk.
 
 DIR="$(dirname "$0")"
 . "$DIR/config.sh"
 
-FBINK=/mnt/us/libkh/bin/fbink
 STATE=/tmp/kindo
-LOG=/mnt/us/extensions/kindo/kindo.log
+LOG="$DIR/kindo.log"
 PIDFILE="$STATE/pid"
+
+# Prefer a bundled copy so the package doesn't depend on MRPI being installed.
+for candidate in "$DIR/bin/fbink" /mnt/us/libkh/bin/fbink /mnt/us/koreader/fbink; do
+	[ -x "$candidate" ] && { FBINK="$candidate"; break; }
+done
 
 log() { echo "$(date '+%H:%M:%S') $*" >> "$LOG"; }
 
-# ---------------------------------------------------------------- stop mode
-
 if [ "$1" = "stop" ]; then
-	[ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2>/dev/null
-	sleep 1
-	"$FBINK" -q -c 2>/dev/null
-	"$FBINK" -q -m -y -1 "Kindo stopped" 2>/dev/null
+	[ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2> /dev/null
 	exit 0
 fi
 
-# ------------------------------------------------------- detach from the UI
-#
-# KUAL runs this script as a child of the Kindle framework, so stopping the
-# framework would kill the very process doing the stopping. Re-launch into a
-# new session first, then let KUAL's copy exit.
-
+# KUAL runs us inside the framework's process tree; detach so nothing we do to
+# the UI can take us down with it.
 if [ "$1" != "--child" ]; then
 	if command -v setsid > /dev/null 2>&1; then
 		setsid sh "$0" --child > /dev/null 2>&1 &
@@ -41,12 +38,15 @@ if [ "$1" != "--child" ]; then
 fi
 
 mkdir -p "$STATE"
-rm -f "$STATE/tap" "$STATE/quit" # stale flags from a previous run
+rm -f "$STATE/tap" "$STATE/quit"
 : > "$LOG"
+echo $$ > "$PIDFILE"
 
-# ------------------------------------------------------------------ helpers
+[ -z "$FBINK" ] && { log "FATAL: no fbink found"; exit 1; }
+log "starting, fbink=$FBINK server=$SERVER"
 
-# curl isn't guaranteed on every firmware; busybox wget always is.
+# ------------------------------------------------------------------ transport
+
 fetch() { # url outfile
 	if command -v curl > /dev/null 2>&1; then
 		curl -sf --max-time "$TIMEOUT" -o "$2" "$1"
@@ -55,7 +55,17 @@ fetch() { # url outfile
 	fi
 }
 
-draw() { # "flash" for a full refresh
+post() { # path json
+	if command -v curl > /dev/null 2>&1; then
+		curl -sf --max-time "$TIMEOUT" -X POST -H "Content-Type: application/json" \
+			-d "$2" "$SERVER$1" > /dev/null
+	else
+		wget -q -T "$TIMEOUT" --post-data="$2" \
+			--header="Content-Type: application/json" -O /dev/null "$SERVER$1"
+	fi
+}
+
+draw() {
 	if [ "$1" = "flash" ]; then
 		"$FBINK" -q -f -g file="$STATE/board.png"
 	else
@@ -63,12 +73,64 @@ draw() { # "flash" for a full refresh
 	fi
 }
 
-# The touchscreen is whichever input device reports absolute coordinates.
-# Names differ across Kindle models, so match on capability, not on name.
+# ------------------------------------------------------------ screen ownership
+#
+# Never `stop framework`: it SIGTERMs whatever KUAL launched and trips the
+# system watchdog, which reboots the device. Take the screen the way KOReader
+# does on FW >= 5.7.2 instead, and give it back on exit.
+
+AWESOME_STOPPED=no
+PILLOW_OFF=no
+
+FB_DUMP=/var/tmp/kindo-fb.dump
+
+take_screen() {
+	# Snapshot the panel so we can put back exactly what was there. Without this
+	# the board ghosts under the home screen after quitting — e-ink holds the
+	# last image, and the framework only does partial refreshes when it repaints.
+	cat /dev/fb0 > "$FB_DUMP" 2> /dev/null
+
+	lipc-set-prop com.lab126.pillow disableEnablePillow disable 2> /dev/null && PILLOW_OFF=yes
+	# Disabling pillow alone doesn't stop the clock repainting.
+	killall -STOP awesome 2> /dev/null && AWESOME_STOPPED=yes
+	log "screen taken (pillow=$PILLOW_OFF awesome=$AWESOME_STOPPED)"
+}
+
+release_screen() {
+	# Restore the snapshot while we still own the panel, then force one full
+	# flashing refresh to clear our pixels before handing control back.
+	[ -s "$FB_DUMP" ] && cat "$FB_DUMP" > /dev/fb0 2> /dev/null
+	"$FBINK" -q -f -s > /dev/null 2>&1 || "$FBINK" -q -f -c > /dev/null 2>&1
+
+	[ "$AWESOME_STOPPED" = yes ] && killall -CONT awesome 2> /dev/null
+	[ "$PILLOW_OFF" = yes ] && {
+		lipc-set-prop com.lab126.pillow disableEnablePillow enable 2> /dev/null
+		lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home 2> /dev/null
+	}
+	rm -f "$FB_DUMP"
+	log "screen released"
+}
+
+cleanup() {
+	log "exiting"
+	[ -n "$WATCH_PID" ] && kill "$WATCH_PID" 2> /dev/null
+	lipc-set-prop com.lab126.powerd preventScreenSaver 0 2> /dev/null
+	release_screen
+	rm -f "$PIDFILE"
+	exit 0
+}
+trap cleanup INT TERM HUP
+
+# ------------------------------------------------------------------- touch
+#
+# An input_event on this kernel is 16 bytes: tv_sec(4) tv_usec(4) type(2)
+# code(2) value(4). Each field needs its own hexdump spec — an iteration count
+# like `2/4` silently runs the fields together, and an empty format consumes
+# nothing at all.
+#
+# type 3 = EV_ABS, code 53 = ABS_MT_POSITION_X, 54 = ABS_MT_POSITION_Y.
+
 find_touch() {
-	# Match eventN anywhere on the Handlers line — it may be the first entry
-	# ("Handlers=event2") or a later one ("Handlers=kbd event0"), so field
-	# position is not reliable.
 	awk '
 		/^I:/           { dev = "" }
 		/^H: Handlers=/ { dev = ""
@@ -78,149 +140,113 @@ find_touch() {
 	' /proc/bus/input/devices 2>/dev/null
 }
 
-# Tap anywhere to refresh. Only needs to know that a touch happened, never
-# where — so no coordinate parsing, which is what makes this cheap.
 watch_taps() {
 	dev="$(find_touch)"
-	[ -z "$dev" ] && { log "no touch device found; tap-refresh disabled"; return; }
-	log "tap-refresh watching $dev"
+	[ -z "$dev" ] && { log "no touch device; taps disabled"; return; }
+	log "watching $dev"
 
-	count=0
-	first=0
-	while :; do
-		if dd if="$dev" bs=16 count=1 > /dev/null 2>&1; then
-			# One physical tap emits dozens of events (position, tracking id,
-			# sync). Drain the rest of the gesture so a single touch counts once,
-			# instead of instantly reaching the quit threshold on its own.
-			if command -v timeout > /dev/null 2>&1; then
-				timeout 1 cat "$dev" > /dev/null 2>&1
-			fi
-
-			now="$(date +%s)"
-			# Reset the burst if the previous taps have aged out.
-			if [ $((now - first)) -gt "$QUIT_WINDOW" ]; then
-				count=0
-				first="$now"
-			fi
-			count=$((count + 1))
-
-			if [ "$count" -ge "$QUIT_TAPS" ]; then
-				log "quit gesture ($count taps)"
-				touch "$STATE/quit"
-				return
-			fi
-			touch "$STATE/tap"
-			sleep 1 # debounce, or a sleeve brush spams the server
-		fi
-	done
+	hexdump -e '1/4 "%u " 1/4 "%u " 1/2 "%u " 1/2 "%u " 1/4 "%d\n"' "$dev" 2>/dev/null |
+		awk -v out="$STATE/tap" '
+			$3 == 3 && $4 == 53 { x = $5 }
+			$3 == 3 && $4 == 54 { y = $5 }
+			# Commit on SYN_REPORT so we act on a finished gesture, not on the
+			# half-updated coordinates mid-stream.
+			$3 == 0 && $4 == 0 && x != "" && y != "" {
+				print x, y > out
+				close(out)
+				x = ""; y = ""
+			}
+		'
 }
 
-ui_stop() {
-	[ "${STOP_UI:-0}" = "1" ] || return 0
-	if stop lab126_gui > /dev/null 2>&1; then
-		log "stopped lab126_gui"
-	elif stop framework > /dev/null 2>&1; then
-		log "stopped framework"
-	else
-		log "WARNING: could not stop the UI; it will draw over the board"
-	fi
-	# Let the teardown finish blanking the panel before we draw over it.
-	sleep 3
-}
-ui_start() {
-	[ "${STOP_UI:-0}" = "1" ] || return 0
-	start lab126_gui > /dev/null 2>&1 || start framework > /dev/null 2>&1
-}
+# --------------------------------------------------------------------- start
 
-cleanup() {
-	log "shutting down"
-	[ -n "$WATCH_PID" ] && kill "$WATCH_PID" 2> /dev/null
-	lipc-set-prop com.lab126.powerd preventScreenSaver 0 2> /dev/null
-	ui_start
-	rm -f "$PIDFILE"
-	exit 0
-}
-trap cleanup INT TERM HUP
-
-# -------------------------------------------------------------------- start
-
-echo $$ > "$PIDFILE"
-log "starting, server=$SERVER"
-
-ui_stop
+take_screen
 lipc-set-prop com.lab126.powerd preventScreenSaver 1 2> /dev/null
 "$FBINK" -q -c
-"$FBINK" -q -m -y -1 "Kindo starting — tap $QUIT_TAPS times to quit"
+"$FBINK" -q -m -y -1 "Kindo starting…"
+
+watch_taps &
+WATCH_PID=$!
 
 last_hash=""
 fails=0
 draws=0
-stale_shown=0
+stale=0
 
 while :; do
-	if [ -f "$STATE/quit" ]; then
-		rm -f "$STATE/quit"
-		"$FBINK" -q -c
-		"$FBINK" -q -m -y -1 "Kindo stopped"
-		cleanup
+	forced=0
+	tapped=""
+
+	if [ -f "$STATE/tap" ]; then
+		tapped="$(cat "$STATE/tap" 2>/dev/null)"
+		rm -f "$STATE/tap"
 	fi
 
-	forced=0
-	if [ -f "$STATE/tap" ]; then
-		rm -f "$STATE/tap"
-		forced=1
-		"$FBINK" -q -m -y -1 "refreshing…"
+	if [ -n "$tapped" ] && [ -f "$STATE/rows.txt" ]; then
+		tx="${tapped% *}"
+		ty="${tapped#* }"
+		hit="$(awk -v x="$tx" -v y="$ty" \
+			'$2 <= y && y < $3 && $4 <= x && x < $5 { print $1, $6; exit }' \
+			"$STATE/rows.txt")"
+		id="${hit% *}"
+		was_done="${hit#* }"
+
+		case "$id" in
+			"") ;; # tapped empty space
+			__quit)
+				"$FBINK" -q -c
+				"$FBINK" -q -m -y -1 "Kindo stopped"
+				cleanup
+				;;
+			__refresh)
+				forced=1
+				"$FBINK" -q -m -y -1 "refreshing…"
+				;;
+			*)
+				# Toggle, so a mistap is undoable on the device.
+				if [ "$was_done" = "1" ]; then want=false; else want=true; fi
+				log "tap ($tx,$ty) -> $id done=$want"
+				post "/complete" "{\"message_id\": $id, \"done\": $want}"
+				forced=1
+				;;
+		esac
 	fi
 
 	if fetch "$SERVER/hash" "$STATE/hash" 2> /dev/null; then
 		new_hash="$(cat "$STATE/hash" 2> /dev/null)"
 		fails=0
-
 		if [ "$new_hash" != "$last_hash" ] || [ "$forced" = 1 ]; then
 			if fetch "$SERVER/dash.png" "$STATE/board.new"; then
 				mv "$STATE/board.new" "$STATE/board.png"
+				fetch "$SERVER/rows.txt" "$STATE/rows.txt"
 				last_hash="$new_hash"
-				stale_shown=0
-				log "fetched $new_hash"
-			fi
-		fi
-
-		# Redraw every cycle, not only on change. The framework blanks the panel
-		# as it shuts down, and the screensaver can too — if we only drew on
-		# change, the board would stay blank until a task happened to change.
-		if [ -f "$STATE/board.png" ]; then
-			draws=$((draws + 1))
-			# A manual tap always flashes, so one gesture fixes both a stale
-			# board and accumulated ghosting.
-			if [ "$forced" = 1 ] || [ $((draws % FLASH_EVERY)) -eq 0 ]; then
-				draw flash
-			else
-				draw
+				stale=0
 			fi
 		fi
 	else
 		fails=$((fails + 1))
-		# Never blank the screen. A stale board is useful; an empty one is
-		# indistinguishable from "nothing to do", which is the one wrong
-		# message a todo list can send.
-		if [ "$fails" -ge "$STALE_AFTER" ] && [ "$stale_shown" = 0 ]; then
-			"$FBINK" -q -m -y -1 "offline — last update may be stale"
-			stale_shown=1
-			log "marked stale after $fails failures"
+		if [ "$fails" -ge "$STALE_AFTER" ] && [ "$stale" = 0 ]; then
+			"$FBINK" -q -m -y -1 "offline — board may be stale"
+			stale=1
 		fi
 	fi
 
-	# Start the tap watcher once, after the first successful pass.
-	if [ -z "$WATCH_PID" ]; then
-		watch_taps &
-		WATCH_PID=$!
+	# Redraw every cycle, not only on change: anything that clears the panel
+	# would otherwise leave it blank until a task happened to change.
+	if [ -f "$STATE/board.png" ]; then
+		draws=$((draws + 1))
+		if [ "$forced" = 1 ] || [ $((draws % FLASH_EVERY)) -eq 0 ]; then
+			draw flash
+		else
+			draw
+		fi
 	fi
 
-	# Sleep in slices so a tap doesn't wait out the whole interval.
+	# Short slices so a tap is picked up promptly rather than at the next poll.
 	i=0
 	while [ "$i" -lt "$INTERVAL" ]; do
 		[ -f "$STATE/tap" ] && break
-		[ -f "$STATE/quit" ] && break
 		sleep 1
 		i=$((i + 1))
 	done
