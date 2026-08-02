@@ -7,6 +7,12 @@
 # @raycast.packageName Kindo
 
 set -uo pipefail
+# ── If you copied this script out of the repo, set this to your checkout ──────
+#    e.g. KINDO_DIR="$HOME/code/kindo"
+#    Leave empty when the repo's own scripts/raycast folder is registered with
+#    Raycast — it's found automatically then.
+KINDO_DIR="${KINDO_DIR:-}"
+
 # Locate the checkout: an explicit override, then two levels up (repo layout),
 # then the common default — the scripts may be registered in place or copied
 # into a Raycast scripts folder.

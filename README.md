@@ -142,19 +142,33 @@ wall from anywhere.
 
 ### Raycast (optional)
 
-Five script commands in [`scripts/raycast/`](scripts/raycast/). Either add that
-folder under **Raycast → Extensions → Script Commands → Add Directories**, or copy
-the scripts into a folder you've already registered.
+Five script commands in [`scripts/raycast/`](scripts/raycast/). They read your
+`.env`, so no credentials are copied into the scripts.
 
-Two things that will otherwise waste your time:
+**Option A — register the repo folder (nothing to configure).**
+Raycast → Extensions → Script Commands → Script Folders → **+** → point it at
+`<your-checkout>/scripts/raycast`. Raycast supports several folders, so this sits
+alongside any you already use. The scripts find `.env` two levels up, wherever you
+cloned to.
 
-- **They must be executable.** Raycast silently ignores files without the
-  executable bit, so they simply never appear. `chmod +x todo-*.sh`.
-- **If you copy them out of the repo**, they can't find `.env` by walking up. They
-  fall back to `~/kindle/.env`; for a checkout anywhere else, set `KINDO_DIR` to
-  its path.
+**Option B — copy them into a folder you already have registered.**
+Then open each one and set the path at the top:
 
-Credentials are read from `.env` rather than duplicated into the scripts.
+```bash
+KINDO_DIR="$HOME/code/kindo"     # wherever you cloned it
+```
+
+Leave it empty for Option A.
+
+**They must be executable**, or Raycast ignores them without a word — they just
+never show up:
+
+```bash
+chmod +x todo-*.sh
+```
+
+Requires `jq`. The iOS equivalent is a Shortcut doing the same webhook POST, which
+also gets you Siri and the share sheet.
 
 | Command | Does |
 |---|---|

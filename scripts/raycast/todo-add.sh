@@ -12,6 +12,12 @@
 
 set -uo pipefail
 
+# ── If you copied this script out of the repo, set this to your checkout ──────
+#    e.g. KINDO_DIR="$HOME/code/kindo"
+#    Leave empty when the repo's own scripts/raycast folder is registered with
+#    Raycast — it's found automatically then.
+KINDO_DIR="${KINDO_DIR:-}"
+
 # Locate the checkout. These scripts may be registered in place (repo layout) or
 # copied into a Raycast scripts folder, so try an explicit override, then two
 # levels up, then the common default.
