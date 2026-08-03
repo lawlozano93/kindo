@@ -30,3 +30,8 @@ STOP_UI=1
 # Single taps still refresh; this only fires on a deliberate burst.
 QUIT_TAPS=3
 QUIT_WINDOW=5
+
+# Fallback panel size, used only if the geometry can't be detected. The client
+# normally asks fbink and follows rotation automatically.
+BOARD_W=1072
+BOARD_H=1448

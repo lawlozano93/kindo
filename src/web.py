@@ -25,12 +25,16 @@ LAST_CHANGE = "last_change"
 
 
 class Board:
-    """Holds the rendered board, re-rendering only when content actually changes."""
+    """Holds the rendered board, re-rendering only when content actually changes.
+
+    Cached per panel size: the Kindle can rotate, and since the device does no
+    layout of its own it just asks for whatever geometry it currently has.
+    """
 
     def __init__(self, store: Store):
         self.store = store
-        self.png: bytes = b""
         self.hash: str = ""
+        self._cache: dict[tuple[int, int], bytes] = {}
         self.refresh()
 
     def refresh(self, force: bool = False) -> bool:
@@ -40,15 +44,24 @@ class Board:
             return False
 
         self.hash = new_hash
+        self._cache.clear()
         self.store.meta_set(LAST_CHANGE, datetime.now().strftime("%H:%M"))
-        self.png = render(
-            tasks,
-            config.BOARD_WIDTH,
-            config.BOARD_HEIGHT,
-            changed_at=self.store.meta_get(LAST_CHANGE),
-        )
-        log.info("rendered board — %s task(s), hash %s", len(tasks), self.hash)
+        log.info("board changed — %s task(s), hash %s", len(tasks), self.hash)
         return True
+
+    def png_for(self, width: int, height: int) -> bytes:
+        """Render lazily per requested size, so an unused orientation costs nothing."""
+        key = (width, height)
+        if key not in self._cache:
+            self._cache[key] = render(
+                self.store.board(), width, height, changed_at=self.store.meta_get(LAST_CHANGE)
+            )
+            log.info("rendered %sx%s", width, height)
+        return self._cache[key]
+
+    @property
+    def png(self) -> bytes:
+        return self.png_for(config.BOARD_WIDTH, config.BOARD_HEIGHT)
 
 
 def build_app(
@@ -68,14 +81,34 @@ def build_app(
         seen_kindle(request)
         return web.Response(text=board.hash, content_type="text/plain")
 
+    def geometry(request: web.Request) -> tuple[int, int]:
+        """Panel size the client is asking for, defaulting to the configured one.
+
+        The device reports its own dimensions so rotation needs no server config
+        and no device-side layout — it just asks for the shape it currently has.
+        """
+        try:
+            w = int(request.query.get("w", config.BOARD_WIDTH))
+            h = int(request.query.get("h", config.BOARD_HEIGHT))
+        except ValueError:
+            return config.BOARD_WIDTH, config.BOARD_HEIGHT
+        # Bounded so a stray query can't ask us to render something enormous.
+        if not (200 <= w <= 4000 and 200 <= h <= 4000):
+            return config.BOARD_WIDTH, config.BOARD_HEIGHT
+        return w, h
+
     async def get_png(request: web.Request) -> web.Response:
         seen_kindle(request)
-        if request.headers.get("If-None-Match") == board.hash:
+        w, h = geometry(request)
+        # ETag includes the geometry: the same tasks in landscape are a different
+        # image, and a content-only tag would serve a stale portrait one.
+        etag = f"{board.hash}-{w}x{h}"
+        if request.headers.get("If-None-Match") == etag:
             return web.Response(status=304)
         return web.Response(
-            body=board.png,
+            body=board.png_for(w, h),
             content_type="image/png",
-            headers={"ETag": board.hash, "Cache-Control": "no-cache"},
+            headers={"ETag": etag, "Cache-Control": "no-cache"},
         )
 
     async def get_tasks(request: web.Request) -> web.Response:
@@ -145,7 +178,8 @@ def build_app(
         this in one line where parsing JSON would need a dependency.
         """
         seen_kindle(request)
-        rows = row_map(board.store.board(), config.BOARD_WIDTH, config.BOARD_HEIGHT)
+        w, h = geometry(request)
+        rows = row_map(board.store.board(), w, h)
         body = "".join(f"{r[0]} {r[1]} {r[2]} {r[3]} {r[4]} {r[5]}\n" for r in rows)
         return web.Response(text=body, content_type="text/plain")
 

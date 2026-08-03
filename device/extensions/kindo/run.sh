@@ -84,6 +84,29 @@ draw() {
 	fi
 }
 
+# Current panel geometry, accounting for rotation. The server does all layout,
+# so supporting orientation is just telling it the shape we're currently in.
+panel_size() {
+	# fbink -e prints its state as shell-assignable vars and honours rotation.
+	geo="$("$FBINK" -e 2>&1)"
+	w="$(echo "$geo" | sed -n 's/.*viewWidth=\([0-9][0-9]*\).*/\1/p' | head -1)"
+	h="$(echo "$geo" | sed -n 's/.*viewHeight=\([0-9][0-9]*\).*/\1/p' | head -1)"
+	if [ -z "$w" ] || [ -z "$h" ]; then
+		# Older builds only print it in prose.
+		w="$(echo "$geo" | sed -n 's/.*fb info: \([0-9][0-9]*\)x[0-9].*/\1/p' | head -1)"
+		h="$(echo "$geo" | sed -n 's/.*fb info: [0-9][0-9]*x\([0-9][0-9]*\).*/\1/p' | head -1)"
+	fi
+	if [ -z "$w" ] || [ -z "$h" ] && [ -r /sys/class/graphics/fb0/virtual_size ]; then
+		s="$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)"
+		w="${s%,*}"
+		h="${s#*,}"
+	fi
+	case "$w$h" in
+		*[!0-9]* | "") echo "$BOARD_W $BOARD_H" ;;
+		*) echo "$w $h" ;;
+	esac
+}
+
 # ------------------------------------------------------------ screen ownership
 #
 # Never `stop framework`: it SIGTERMs whatever KUAL launched and trips the
@@ -206,6 +229,7 @@ fi
 log "tap polling every ${TICK}s"
 
 last_hash=""
+last_size=""
 fails=0
 draws=0
 stale=0
@@ -257,6 +281,19 @@ while :; do
 		esac
 	fi
 
+	# Follow rotation. The hash covers content only, so a turned device would
+	# otherwise keep showing a correctly-hashed image of the wrong shape.
+	size="$(panel_size)"
+	if [ "$size" != "$last_size" ]; then
+		[ -n "$last_size" ] && log "rotated: $last_size -> $size"
+		last_size="$size"
+		forced=1
+		want_flash=1
+	fi
+	PW="${size% *}"
+	PH="${size#* }"
+	GEO="w=$PW&h=$PH"
+
 	# After a tap we already know the board changed, so skip the /hash probe and
 	# go straight to the image — one fewer round trip on the path you feel.
 	if [ "${skip_hash:-0}" = 1 ]; then
@@ -274,9 +311,9 @@ while :; do
 
 	if [ "$got_hash" = 1 ]; then
 		if [ "$new_hash" != "$last_hash" ] || [ "$forced" = 1 ]; then
-			if fetch "$SERVER/dash.png" "$STATE/board.new"; then
+			if fetch "$SERVER/dash.png?$GEO" "$STATE/board.new"; then
 				mv "$STATE/board.new" "$STATE/board.png"
-				fetch "$SERVER/rows.txt" "$STATE/rows.txt"
+				fetch "$SERVER/rows.txt?$GEO" "$STATE/rows.txt"
 				last_hash="$new_hash"
 				stale=0
 			fi
