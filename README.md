@@ -15,7 +15,11 @@ where it costs nothing to keep on screen.
 ## Status
 
 Working end to end on a Kindle Basic 4 (11th gen, FW 5.18.5): tasks go in from
-Discord, appear on the device, and tapping a row ticks them back in Discord.
+Discord and appear on the device within a minute.
+
+The panel is a **display with three buttons** — Refresh, Rotate, Quit. Completing
+a task happens in Discord or Raycast, not on the Kindle. That was a deliberate
+retreat: see [Why you can't tick a task on the panel](#why-you-cant-tick-a-task-on-the-panel).
 
 Two pieces:
 
@@ -223,9 +227,33 @@ indistinguishable smudges. Priority is a left rule and bold weight; done is a fi
 box and a strikethrough.
 
 **The server owns all layout.** It draws the board, so it already knows where every
-row is — and publishes that at `/rows.txt`. The device computes nothing; a tap is
-`(x,y) -> which id?`, one line of `awk`. That asymmetry is what let the client shrink
-from a Lua app on KOReader's runtime to a shell script with no dependencies.
+control is — and publishes that at `/rows.txt`. The device computes nothing; a tap is
+`(x,y) -> which button?`, one line of `awk`. That asymmetry is what let the client
+shrink from a Lua app on KOReader's runtime to a shell script with no dependencies —
+and later made rotation a query parameter rather than a rewrite.
+
+**Rotation is done in software.** The Basic 4 reports `canRotate=0` and has no
+accelerometer, so there's nothing to follow. The server draws on a canvas shaped for
+the reading orientation and turns the finished image to fit the panel; hit areas are
+transformed to match, so the device still does no maths.
+
+### Why you can't tick a task on the panel
+
+It was built twice — once in Lua, once in shell — and removed both times.
+
+A toggle needs immediate feedback to be safe. On e-ink behind a poll loop there
+isn't any: the tap registers, the screen doesn't change for a second or two, so you
+tap again — and the second tap undoes the first. The device log caught it exactly:
+
+```
+17:17:54  tap -> done=true      ← the completion landed
+17:17:57  tap -> done=false     ← three seconds later, undone
+```
+
+Faster redraws and an on-screen acknowledgement helped, but the underlying mismatch
+stayed: a destructive-if-repeated action behind slow feedback.
+
+Refresh, Rotate and Quit survive because repeating them is harmless.
 
 Fuller reasoning, and everything still to build, is in [SPEC.md](SPEC.md).
 

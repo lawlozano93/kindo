@@ -38,13 +38,33 @@ All layout lives on the server. It renders the PNG *and* publishes the hit areas
 at `/rows.txt`, so the device computes nothing:
 
 ```
-1533215850033713222 224 294 0 1072 1     id top bottom left right done
-__refresh 1352 1448 0   536 0
-__quit    1352 1448 536 1072 0
+__refresh 1368 1430  56  446 0     id top bottom left right done
+__rotate  1368 1430 462  610 0
+__quit    1368 1430 626 1016 0
 ```
 
 A tap becomes one line of `awk`. That's what lets a shell script do the job a
-Lua runtime was doing.
+Lua runtime was doing — and why rotation is a query parameter rather than a
+rewrite.
+
+## Controls
+
+Three buttons in the footer, and nothing else on the panel responds to touch:
+
+| | |
+|---|---|
+| **Refresh** | poll now, full-flash redraw (also clears ghosting) |
+| **⟳** | rotate 0° → 90° → 180° → 270°, remembered across restarts |
+| **Quit** | restore the Kindle UI and exit |
+
+All three are safe to press twice. Ticking a task isn't on the panel: a toggle
+needs immediate feedback, and on e-ink behind a poll loop a tap that looks
+ignored gets repeated — which silently undoes it. Completion lives in Discord
+and Raycast.
+
+Rotation is done in software. The Basic 4 reports `canRotate=0` and has no
+accelerometer, so the server draws a canvas shaped for the reading orientation
+and turns the image to fit the panel.
 
 ## Touch
 
@@ -69,7 +89,7 @@ since e-ink holds its last image and the framework only repaints partially.
 
 ## Troubleshooting
 
-`extensions/kindo/kindo.log` records every fetch, draw and tap.
+`extensions/kindo/kindo.log` records every fetch, draw, tap and rotation.
 
 **Capability probe** in the KUAL menu checks the tools the client needs, decodes
 a live touch capture, and writes a report to `kindo.log` — run it first if
