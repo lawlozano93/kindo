@@ -76,30 +76,20 @@ def row_map(tasks: list[sqlite3.Row], width: int, height: int) -> list[tuple]:
     """Hit areas on the panel: (id, top, bottom, left, right, done).
 
     The server draws the board, so it already knows the geometry. Handing it to
-    the client means a dumb device needs no layout logic — just "a tap at
-    (713, 340), what's that?" Which is what keeps the client small enough to be
-    shell rather than a Lua runtime.
+    the client means the device needs no layout logic — just "a tap at
+    (713, 340), what's that?"
+
+    Only the footer controls are tappable. Ticking a task from the panel was
+    tried and removed: a toggle needs immediate feedback to be safe, and on
+    e-ink behind a poll loop there isn't any, so a tap that looked ignored got
+    repeated and silently undone. Completion lives in Discord and Raycast, where
+    the result is visible. Refresh and Quit are safe because they're idempotent.
     """
-    open_tasks = [t for t in tasks if not t["done"]]
-    done_tasks = [t for t in tasks if t["done"]]
-    capacity = (height - FIRST_ROW_Y - FOOTER_H) // ROW_H
-
-    rows = []
-    y = FIRST_ROW_Y
-    for i, task in enumerate(open_tasks + done_tasks):
-        if i >= capacity:
-            break
-        # Inset the hit area so a slightly-off tap misses rather than silently
-        # ticking the neighbouring task.
-        rows.append((task["message_id"], y + 6, y + ROW_H - 6, 0, width, int(bool(task["done"]))))
-        y += ROW_H
-
-    # Labelled controls beat a hidden gesture: a tap target you can see is one
-    # you don't have to remember.
     fy = height - FOOTER_H
-    rows.append(("__refresh", fy, height, 0, width // 2, 0))
-    rows.append(("__quit", fy, height, width // 2, width, 0))
-    return rows
+    return [
+        ("__refresh", fy, height, 0, width // 2, 0),
+        ("__quit", fy, height, width // 2, width, 0),
+    ]
 
 
 def render(
@@ -192,11 +182,19 @@ def render(
         if hidden > 0:
             d.text((text_x, y + 6), f"+{hidden} more", font=f_foot, fill=GREY)
 
+    # Draw the footer as two buttons rather than two words. They're the only
+    # things on the panel that respond to touch, so they should look like it.
     fy = height - FOOTER_H
     d.rectangle([MARGIN, fy, width - MARGIN, fy + 1], fill=HAIRLINE)
-    d.text((MARGIN, fy + 28), "Refresh", font=f_count, fill=BLACK)
-    quit_label = "Quit"
-    d.text((width - MARGIN - f_count.getlength(quit_label), fy + 28), quit_label, font=f_count, fill=BLACK)
+
+    half = width // 2
+    btn_top, btn_bot = fy + 16, height - 18
+    for label, left, right in (("Refresh", MARGIN, half - 12), ("Quit", half + 12, width - MARGIN)):
+        d.rounded_rectangle([left, btn_top, right, btn_bot], radius=10, outline=BLACK, width=2)
+        tw = f_count.getlength(label)
+        d.text(
+            (left + (right - left - tw) / 2, btn_top + 14), label, font=f_count, fill=BLACK
+        )
 
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)

@@ -227,6 +227,9 @@ else
 	TICKS="$INTERVAL"
 fi
 log "tap polling every ${TICK}s"
+SIZE="$(panel_size)"
+GEO="w=${SIZE% *}&h=${SIZE#* }"
+log "panel geometry: $SIZE"
 
 last_hash=""
 last_size=""
@@ -266,33 +269,13 @@ while :; do
 				"$FBINK" -q -m -y -1 "refreshing…"
 				;;
 			*)
-				# Toggle, so a mistap is undoable on the device.
-				if [ "$was_done" = "1" ]; then want=false; else want=true; fi
-				log "tap ($tx,$ty) -> $id was_done=$was_done want=$want"
-				toggled=1
-				# Acknowledge before the round trip. The board is server-rendered
-				# so we can't flip the checkbox locally, but silence for a second
-				# reads as a missed tap — and then people tap again.
-				"$FBINK" -q -m -y -1 "saving…"
-				post "/complete" "{\"message_id\": $id, \"done\": $want}"
-				forced=1
-				skip_hash=1
+				# Task rows are no longer tappable; only the footer acts.
 				;;
 		esac
 	fi
 
 	# Follow rotation. The hash covers content only, so a turned device would
 	# otherwise keep showing a correctly-hashed image of the wrong shape.
-	size="$(panel_size)"
-	if [ "$size" != "$last_size" ]; then
-		[ -n "$last_size" ] && log "rotated: $last_size -> $size"
-		last_size="$size"
-		forced=1
-		want_flash=1
-	fi
-	PW="${size% *}"
-	PH="${size#* }"
-	GEO="w=$PW&h=$PH"
 
 	# After a tap we already know the board changed, so skip the /hash probe and
 	# go straight to the image — one fewer round trip on the path you feel.

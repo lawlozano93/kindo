@@ -85,6 +85,23 @@ else
 fi
 
 say ""
+say "-- panel geometry / rotation --"
+say "fbink -e:"
+"$FBINK" -e >> "$OUT" 2>&1
+say ""
+say "sysfs virtual_size: $(cat /sys/class/graphics/fb0/virtual_size 2>&1)"
+say "sysfs rotate:       $(cat /sys/class/graphics/fb0/rotate 2>&1)"
+say ""
+say "lipc orientation props:"
+lipc-get-prop com.lab126.winmgr orientation >> "$OUT" 2>&1
+lipc-get-prop com.lab126.winmgr orientationLock >> "$OUT" 2>&1
+say ""
+say "accelerometer present?"
+ls /sys/class/input/ 2>/dev/null | head >> "$OUT"
+grep -il "accel\|gyro\|kx[0-9]" /proc/bus/input/devices >> "$OUT" 2>&1
+grep -i "Name=" /proc/bus/input/devices >> "$OUT" 2>&1
+
+say ""
 say "-- fbink --"
 if [ -x "$FBINK" ]; then
 	say "found at $FBINK"
