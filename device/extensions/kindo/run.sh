@@ -228,8 +228,13 @@ else
 fi
 log "tap polling every ${TICK}s"
 SIZE="$(panel_size)"
-GEO="w=${SIZE% *}&h=${SIZE#* }"
-log "panel geometry: $SIZE"
+ROT_FILE="$DIR/rotation"
+ROT="$(cat "$ROT_FILE" 2>/dev/null)"
+case "$ROT" in 0|90|180|270) ;; *) ROT=0 ;; esac
+# The Basic 4 reports canRotate=0 and has no accelerometer, so orientation can
+# never change underneath us — it only changes when the button is pressed.
+GEO="w=${SIZE% *}&h=${SIZE#* }&rotate=$ROT"
+log "panel geometry: $SIZE rotate=$ROT"
 
 last_hash=""
 last_size=""
@@ -267,6 +272,15 @@ while :; do
 				forced=1
 				want_flash=1
 				"$FBINK" -q -m -y -1 "refreshing…"
+				;;
+			__rotate)
+				ROT=$(( (ROT + 90) % 360 ))
+				echo "$ROT" > "$ROT_FILE"
+				GEO="w=${SIZE% *}&h=${SIZE#* }&rotate=$ROT"
+				forced=1
+				want_flash=1
+				log "rotate -> $ROT"
+				"$FBINK" -q -m -y -1 "rotating…"
 				;;
 			*)
 				# Task rows are no longer tappable; only the footer acts.

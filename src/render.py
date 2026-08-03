@@ -72,7 +72,46 @@ def _fit(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> str:
     return text.rstrip() + ellipsis
 
 
-def row_map(tasks: list[sqlite3.Row], width: int, height: int) -> list[tuple]:
+def layout_size(width: int, height: int, rotate: int) -> tuple[int, int]:
+    """Canvas to draw on, given the physical panel and a rotation."""
+    return (height, width) if rotate in (90, 270) else (width, height)
+
+
+def footer_buttons(lw: int, lh: int) -> list[tuple[str, int, int, int, int]]:
+    """(name, left, right, top, bottom) in *layout* coordinates.
+
+    Shared by the renderer and the hit map so the drawing and the touch targets
+    can't drift apart.
+    """
+    fy = lh - FOOTER_H
+    top, bottom = fy + 16, lh - 18
+    mid = lw // 2
+    return [
+        ("__refresh", MARGIN, mid - 90, top, bottom),
+        ("__rotate", mid - 74, mid + 74, top, bottom),
+        ("__quit", mid + 90, lw - MARGIN, top, bottom),
+    ]
+
+
+def _to_panel(box: tuple[int, int, int, int], lw: int, lh: int, rotate: int) -> tuple:
+    """Map a layout rect to panel coordinates after the image is rotated.
+
+    The device does no maths, so hit areas have to arrive already expressed in
+    the framebuffer's own axes.
+    """
+    left, right, top, bottom = box
+    if rotate == 90:  # image rotated counter-clockwise to fill a portrait panel
+        return (top, bottom, lw - right, lw - left)
+    if rotate == 180:
+        return (lw - right, lw - left, lh - bottom, lh - top)
+    if rotate == 270:
+        return (lh - bottom, lh - top, left, right)
+    return (left, right, top, bottom)
+
+
+def row_map(
+    tasks: list[sqlite3.Row], width: int, height: int, rotate: int = 0
+) -> list[tuple]:
     """Hit areas on the panel: (id, top, bottom, left, right, done).
 
     The server draws the board, so it already knows the geometry. Handing it to
@@ -83,13 +122,25 @@ def row_map(tasks: list[sqlite3.Row], width: int, height: int) -> list[tuple]:
     tried and removed: a toggle needs immediate feedback to be safe, and on
     e-ink behind a poll loop there isn't any, so a tap that looked ignored got
     repeated and silently undone. Completion lives in Discord and Raycast, where
-    the result is visible. Refresh and Quit are safe because they're idempotent.
+    the result is visible. These three are safe because a repeat is harmless.
     """
-    fy = height - FOOTER_H
-    return [
-        ("__refresh", fy, height, 0, width // 2, 0),
-        ("__quit", fy, height, width // 2, width, 0),
-    ]
+    lw, lh = layout_size(width, height, rotate)
+    rows = []
+    for name, left, right, top, bottom in footer_buttons(lw, lh):
+        l, r, t, b = _to_panel((left, right, top, bottom), lw, lh, rotate)
+        rows.append((name, t, b, l, r, 0))
+    return rows
+
+
+def _rotate_glyph(d: ImageDraw.ImageDraw, cx: int, cy: int, r: int) -> None:
+    """A circular arrow, drawn rather than typeset.
+
+    No glyph for this is guaranteed in the fonts available on the device, and an
+    emoji would be a grey smudge on a 16-level panel.
+    """
+    d.arc([cx - r, cy - r, cx + r, cy + r], start=40, end=330, fill=BLACK, width=4)
+    tip = (cx + r + 5, cy - 2)
+    d.polygon([tip, (cx + r - 8, cy - 14), (cx + r - 12, cy + 4)], fill=BLACK)
 
 
 def render(
@@ -97,7 +148,13 @@ def render(
     width: int,
     height: int,
     changed_at: str | None = None,
+    rotate: int = 0,
 ) -> bytes:
+    # Draw on a canvas shaped for the reading orientation, then turn the finished
+    # image to fit the panel. The Basic 4 reports canRotate=0 and has no
+    # accelerometer, so the rotation has to happen in our pixels, not the OS's.
+    width, height = layout_size(width, height, rotate)
+
     img = Image.new("L", (width, height), WHITE)
     d = ImageDraw.Draw(img)
 
@@ -182,18 +239,24 @@ def render(
         if hidden > 0:
             d.text((text_x, y + 6), f"+{hidden} more", font=f_foot, fill=GREY)
 
-    # Draw the footer as two buttons rather than two words. They're the only
-    # things on the panel that respond to touch, so they should look like it.
-    fy = height - FOOTER_H
-    d.rectangle([MARGIN, fy, width - MARGIN, fy + 1], fill=HAIRLINE)
+    # Draw the footer as buttons rather than words. They're the only things on
+    # the panel that respond to touch, so they should look like it.
+    d.rectangle([MARGIN, height - FOOTER_H, width - MARGIN, height - FOOTER_H + 1], fill=HAIRLINE)
 
-    half = width // 2
-    btn_top, btn_bot = fy + 16, height - 18
-    for label, left, right in (("Refresh", MARGIN, half - 12), ("Quit", half + 12, width - MARGIN)):
-        d.rounded_rectangle([left, btn_top, right, btn_bot], radius=10, outline=BLACK, width=2)
-        tw = f_count.getlength(label)
-        d.text(
-            (left + (right - left - tw) / 2, btn_top + 14), label, font=f_count, fill=BLACK
+    for name, left, right, top, bottom in footer_buttons(width, height):
+        d.rounded_rectangle([left, top, right, bottom], radius=10, outline=BLACK, width=2)
+        if name == "__rotate":
+            _rotate_glyph(d, (left + right) // 2, (top + bottom) // 2, 17)
+        else:
+            label = "Refresh" if name == "__refresh" else "Quit"
+            tw = f_count.getlength(label)
+            d.text((left + (right - left - tw) / 2, top + 14), label, font=f_count, fill=BLACK)
+
+    if rotate:
+        # ROTATE_90 is counter-clockwise; combined with the layout swap above this
+        # puts the top of the board along the panel's left edge.
+        img = img.transpose(
+            {90: Image.ROTATE_90, 180: Image.ROTATE_180, 270: Image.ROTATE_270}[rotate]
         )
 
     buf = io.BytesIO()

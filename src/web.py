@@ -34,7 +34,7 @@ class Board:
     def __init__(self, store: Store):
         self.store = store
         self.hash: str = ""
-        self._cache: dict[tuple[int, int], bytes] = {}
+        self._cache: dict[tuple[int, int, int], bytes] = {}
         self.refresh()
 
     def refresh(self, force: bool = False) -> bool:
@@ -49,14 +49,18 @@ class Board:
         log.info("board changed — %s task(s), hash %s", len(tasks), self.hash)
         return True
 
-    def png_for(self, width: int, height: int) -> bytes:
-        """Render lazily per requested size, so an unused orientation costs nothing."""
-        key = (width, height)
+    def png_for(self, width: int, height: int, rotate: int = 0) -> bytes:
+        """Render lazily per size and rotation, so an unused one costs nothing."""
+        key = (width, height, rotate)
         if key not in self._cache:
             self._cache[key] = render(
-                self.store.board(), width, height, changed_at=self.store.meta_get(LAST_CHANGE)
+                self.store.board(),
+                width,
+                height,
+                changed_at=self.store.meta_get(LAST_CHANGE),
+                rotate=rotate,
             )
-            log.info("rendered %sx%s", width, height)
+            log.info("rendered %sx%s rot=%s", width, height, rotate)
         return self._cache[key]
 
     @property
@@ -81,6 +85,13 @@ def build_app(
         seen_kindle(request)
         return web.Response(text=board.hash, content_type="text/plain")
 
+    def rotation(request: web.Request) -> int:
+        try:
+            r = int(request.query.get("rotate", 0)) % 360
+        except ValueError:
+            return 0
+        return r if r in (0, 90, 180, 270) else 0
+
     def geometry(request: web.Request) -> tuple[int, int]:
         """Panel size the client is asking for, defaulting to the configured one.
 
@@ -100,13 +111,14 @@ def build_app(
     async def get_png(request: web.Request) -> web.Response:
         seen_kindle(request)
         w, h = geometry(request)
-        # ETag includes the geometry: the same tasks in landscape are a different
-        # image, and a content-only tag would serve a stale portrait one.
-        etag = f"{board.hash}-{w}x{h}"
+        rot = rotation(request)
+        # ETag includes geometry and rotation: the same tasks turned sideways are
+        # a different image, and a content-only tag would serve a stale one.
+        etag = f"{board.hash}-{w}x{h}r{rot}"
         if request.headers.get("If-None-Match") == etag:
             return web.Response(status=304)
         return web.Response(
-            body=board.png_for(w, h),
+            body=board.png_for(w, h, rot),
             content_type="image/png",
             headers={"ETag": etag, "Cache-Control": "no-cache"},
         )
@@ -179,7 +191,7 @@ def build_app(
         """
         seen_kindle(request)
         w, h = geometry(request)
-        rows = row_map(board.store.board(), w, h)
+        rows = row_map(board.store.board(), w, h, rotation(request))
         body = "".join(f"{r[0]} {r[1]} {r[2]} {r[3]} {r[4]} {r[5]}\n" for r in rows)
         return web.Response(text=body, content_type="text/plain")
 
