@@ -35,3 +35,16 @@ QUIT_WINDOW=5
 # normally asks fbink and follows rotation automatically.
 BOARD_W=1072
 BOARD_H=1448
+
+# Let the Kindle sleep normally (power button and idle timeout). The panel is
+# blanked to black on the way down, since e-ink would otherwise keep showing
+# the board while the device is suspended.
+# Set to 0 to keep the board permanently awake — appropriate for a mains-powered
+# wall display, wasteful for a device you carry.
+ALLOW_SLEEP=1
+
+# Frontlight while the board is up, restored on exit. The 2022 base Kindle does
+# have one. Empty or "keep" leaves it alone; 0 turns it off.
+# Range is model-dependent (often 0-24); check `lipc-get-prop com.lab126.powerd
+# flIntensity` for what yours reports.
+BRIGHTNESS=keep

@@ -66,6 +66,38 @@ Rotation is done in software. The Basic 4 reports `canRotate=0` and has no
 accelerometer, so the server draws a canvas shaped for the reading orientation
 and turns the image to fit the panel.
 
+## Sleep
+
+The power button works normally. `ALLOW_SLEEP=1` (the default) leaves powerd
+alone, and the client blanks the panel on the way down.
+
+That blanking exists because e-ink holds its last image with no power, so a
+suspended Kindle would otherwise keep displaying the board and look awake. The
+board stays visible for a second or two after the press, then goes dark.
+
+Freezing `awesome` appears to stop the power button reaching whatever normally
+handles it, so the client calls suspend itself rather than relying on the press.
+
+The first press or touch after sleeping only wakes — it doesn't activate the
+button underneath, since a stray press on a dark screen shouldn't quit the board.
+
+Set `ALLOW_SLEEP=0` to keep the board permanently awake. Right for a
+mains-powered wall display, wasteful for a device you carry.
+
+## Frontlight
+
+The 2022 base Kindle does have one, driven through powerd.
+
+```sh
+BRIGHTNESS=keep   # leave it alone (default)
+BRIGHTNESS=0      # off
+BRIGHTNESS=8      # dim
+```
+
+Whatever the light was set to is saved and restored on exit, so quitting the
+board doesn't leave the Kindle mysteriously dark. The valid range is
+model-dependent — check `lipc-get-prop com.lab126.powerd flIntensity`.
+
 ## Touch
 
 `input_event` on this kernel is 16 bytes — `tv_sec(4) tv_usec(4) type(2)

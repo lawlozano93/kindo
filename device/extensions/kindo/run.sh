@@ -148,7 +148,9 @@ release_screen() {
 cleanup() {
 	log "exiting"
 	[ -n "$WATCH_PID" ] && kill "$WATCH_PID" 2> /dev/null
+	[ -n "${POWER_PID:-}" ] && kill "$POWER_PID" 2> /dev/null
 	lipc-set-prop com.lab126.powerd preventScreenSaver 0 2> /dev/null
+	fl_restore
 	release_screen
 	rm -f "$PIDFILE"
 	exit 0
@@ -172,6 +174,66 @@ find_touch() {
 		/^B: ABS=/      { split($0, a, "=")
 		                  if (dev != "" && a[2] + 0 != 0) { print "/dev/input/" dev; exit } }
 	' /proc/bus/input/devices 2>/dev/null
+}
+
+# The power key is the input device with keys but no absolute axes.
+find_power() {
+	awk 'BEGIN { RS = "" }
+		/KEY=/ && !/ABS=[1-9a-f]/ {
+			if (match($0, /event[0-9]+/)) { print "/dev/input/" substr($0, RSTART, RLENGTH); exit }
+		}' /proc/bus/input/devices 2>/dev/null
+}
+
+# Paint the panel black so sleep looks like sleep. e-ink holds its last image,
+# so without this the board simply stays up while the device is suspended.
+paint_black() {
+	dd if=/dev/zero of=/dev/fb0 bs="${SIZE% *}" count="${SIZE#* }" 2> /dev/null
+	"$FBINK" -q -f -s > /dev/null 2>&1 || "$FBINK" -q -f -c > /dev/null 2>&1
+}
+
+# --- frontlight -------------------------------------------------------------
+# The 2022 base Kindle does have a frontlight, driven through powerd.
+
+FL_SAVED=""
+
+fl_get() { lipc-get-prop com.lab126.powerd flIntensity 2> /dev/null; }
+fl_set() { lipc-set-prop -i com.lab126.powerd flIntensity "$1" 2> /dev/null; }
+
+fl_apply() {
+	case "${BRIGHTNESS:-}" in
+		"" | keep) return 0 ;;
+		*[!0-9]*) log "BRIGHTNESS must be a number, got '$BRIGHTNESS'"; return 0 ;;
+	esac
+	FL_SAVED="$(fl_get)"
+	fl_set "$BRIGHTNESS" && log "frontlight $FL_SAVED -> $BRIGHTNESS"
+}
+
+fl_restore() {
+	[ -n "$FL_SAVED" ] && fl_set "$FL_SAVED"
+}
+
+# Suspending explicitly, because with awesome frozen the power button no longer
+# reaches whatever normally handles it — the press is seen, but nothing acts.
+suspend_device() {
+	if command -v powerd_test > /dev/null 2>&1; then
+		powerd_test -s > /dev/null 2>&1 && return 0
+	fi
+	lipc-set-prop -i com.lab126.powerd deviceSuspend 1 2> /dev/null
+}
+
+watch_power() {
+	dev="$(find_power)"
+	[ -z "$dev" ] && { log "no power key found; sleep blanking disabled"; return; }
+	log "watching power key on $dev"
+	while :; do
+		dd if="$dev" bs=16 count=1 of="$STATE/pk.raw" 2> /dev/null || continue
+		# type 1 = EV_KEY, value 1 = press. Ignore the release.
+		if hexdump -e '1/4 "%u " 1/4 "%u " 1/2 "%u " 1/2 "%u " 1/4 "%d\n"' \
+			"$STATE/pk.raw" 2> /dev/null | awk '$3 == 1 && $5 == 1 { found = 1 }
+				END { exit !found }'; then
+			touch "$STATE/power"
+		fi
+	done
 }
 
 watch_taps() {
@@ -210,12 +272,20 @@ watch_taps() {
 # --------------------------------------------------------------------- start
 
 take_screen
-lipc-set-prop com.lab126.powerd preventScreenSaver 1 2> /dev/null
+# Leave powerd alone when sleep is allowed, so the power button and the idle
+# timeout behave the way they normally would.
+[ "${ALLOW_SLEEP:-1}" = "1" ] || lipc-set-prop com.lab126.powerd preventScreenSaver 1 2> /dev/null
+fl_apply
 "$FBINK" -q -c
 "$FBINK" -q -m -y -1 "Kindo starting…"
 
 watch_taps &
 WATCH_PID=$!
+
+if [ "${ALLOW_SLEEP:-1}" = "1" ]; then
+	watch_power &
+	POWER_PID=$!
+fi
 
 # How finely we can check for a tap while idling. busybox only supports
 # fractional sleep when built with it, so probe once rather than assume.
@@ -250,6 +320,35 @@ while :; do
 	if [ -f "$STATE/tap" ]; then
 		tapped="$(cat "$STATE/tap" 2>/dev/null)"
 		rm -f "$STATE/tap"
+	fi
+
+	# --- sleep ---------------------------------------------------------------
+	# The device already suspends fine; e-ink just holds the board on screen, so
+	# a sleeping Kindle looks awake. Blank it on the way down and repaint on the
+	# way back up.
+	if [ -f "$STATE/power" ]; then
+		rm -f "$STATE/power"
+		if [ "${asleep:-0}" = 1 ]; then
+			asleep=0
+			forced=1
+			want_flash=1
+			log "woke (power)"
+		else
+			asleep=1
+			log "sleeping — blanking panel"
+			paint_black
+			suspend_device
+		fi
+	fi
+
+	# The first touch after sleeping only wakes: acting on it would mean a stray
+	# press on a dark screen hitting whatever button happened to be under it.
+	if [ "${asleep:-0}" = 1 ] && [ -n "$tapped" ]; then
+		tapped=""
+		asleep=0
+		forced=1
+		want_flash=1
+		log "woke (touch)"
 	fi
 
 	if [ -n "$tapped" ] && [ -f "$STATE/rows.txt" ]; then
@@ -325,7 +424,7 @@ while :; do
 
 	# Redraw every cycle, not only on change: anything that clears the panel
 	# would otherwise leave it blank until a task happened to change.
-	if [ -f "$STATE/board.png" ]; then
+	if [ -f "$STATE/board.png" ] && [ "${asleep:-0}" != 1 ]; then
 		draws=$((draws + 1))
 		if [ "${want_flash:-0}" = 1 ] || [ $((draws % FLASH_EVERY)) -eq 0 ]; then
 			draw flash

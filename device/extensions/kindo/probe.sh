@@ -102,6 +102,19 @@ grep -il "accel\|gyro\|kx[0-9]" /proc/bus/input/devices >> "$OUT" 2>&1
 grep -i "Name=" /proc/bus/input/devices >> "$OUT" 2>&1
 
 say ""
+say "-- frontlight / power --"
+say "flIntensity:   $(lipc-get-prop com.lab126.powerd flIntensity 2>&1)"
+say "powerd status: $(lipc-get-prop com.lab126.powerd status 2>&1 | head -3)"
+for t in powerd_test lipc-set-prop lipc-get-prop; do
+	command -v "$t" > /dev/null 2>&1 && say "  yes  $t" || say "  NO   $t"
+done
+say "powerd_test usage:"
+powerd_test -h >> "$OUT" 2>&1
+say ""
+say "lipc powerd properties:"
+lipc-probe -a com.lab126.powerd >> "$OUT" 2>&1
+
+say ""
 say "-- fbink --"
 if [ -x "$FBINK" ]; then
 	say "found at $FBINK"
